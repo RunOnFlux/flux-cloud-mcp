@@ -13,6 +13,8 @@
  * server can generate a fresh pair for the user.
  */
 
+import { Chain } from '@runonflux/flux-spec';
+
 export interface Config {
   ownerWif: string | undefined;
   payerWif: string | undefined;
@@ -25,6 +27,8 @@ export interface Config {
   ratesUrl: string;
   /** Deployment address override, only for testing. */
   requestTimeoutMs: number;
+  /** The chain whose rules specs are judged and priced by (fluxd's name: main, testnet, labnet). */
+  chain: Chain;
 }
 
 const DEFAULT_EXPLORERS = ['https://explorer.runonflux.io', 'https://flux-explorer.sspwallet.io'];
@@ -48,5 +52,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     statsUrl: (optional(env.FLUX_STATS_URL) ?? 'https://stats.runonflux.io').replace(/\/$/, ''),
     ratesUrl: (optional(env.FLUX_RATES_URL) ?? 'https://viprates.runonflux.io').replace(/\/$/, ''),
     requestTimeoutMs: Number(optional(env.FLUX_REQUEST_TIMEOUT_MS) ?? 60000),
+    chain: Chain.named(optional(env.FLUX_CHAIN) ?? 'main'),
   };
 }

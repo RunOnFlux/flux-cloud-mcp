@@ -48,6 +48,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
+    "@runonflux/flux-spec": "link:../flux-spec/packages/spec",
+    "@runonflux/flux-spec-backend": "link:../flux-spec/packages/spec-backend",
+    "@runonflux/flux-spec-policy": "link:../flux-spec/packages/spec-policy",
     "@runonflux/utxo-lib": "1.0.5",
     "bitcoinjs-message": "2.2.0",
     "zod": "4.6.2"
@@ -69,5 +72,9 @@
   "bugs": {
     "url": "https://github.com/RunOnFlux/flux-cloud-mcp/issues"
   },
-  "mcpName": "io.github.RunOnFlux/flux-cloud-mcp"
+  "mcpName": "io.github.RunOnFlux/flux-cloud-mcp",
+  "resolutions": {
+    "@runonflux/flux-spec": "link:../flux-spec/packages/spec",
+    "@runonflux/flux-region-map": "link:../flux-spec/packages/region-map"
+  }
 }

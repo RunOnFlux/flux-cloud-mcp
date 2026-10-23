@@ -15,9 +15,11 @@
  *               before broadcasting a payment, never shown as a quote.
  */
 
+import type { Chain } from '@runonflux/flux-spec';
+import { FluxAppSpecV8, type LegacySpec } from '@runonflux/flux-spec-backend';
+import { LegacyPricingEngine, legacyDefaultExpire } from '@runonflux/flux-spec-policy';
 import type { FluxClient } from './fluxapi.js';
 import type { AppSpec } from './spec.js';
-import { BLOCKS_PER_MONTH, isPortEnterprise, totalResources } from './spec.js';
 
 export interface UsdRates {
   cpu: number;
@@ -84,13 +86,17 @@ export interface Quote {
 }
 
 /** Live USD quote from the network, for a registration or an update of an existing app. */
-export async function quoteFromNetwork(api: FluxClient, spec: AppSpec): Promise<Quote> {
+export async function quoteFromNetwork(
+  api: FluxClient,
+  spec: AppSpec,
+  context: Pick<PricingContext, 'chain' | 'height'>,
+): Promise<Quote> {
   const price = await api.post<{ usd: number; flux: number; fluxDiscount: number | string }>(
     '/apps/calculatefiatandfluxprice',
     spec,
     { timeoutMs: 60000 },
   );
-  const months = spec.expire / BLOCKS_PER_MONTH;
+  const months = monthsOf(spec.expire, context);
   const usd = Number(price.usd);
   const flux = Number(price.flux);
   const discount = typeof price.fluxDiscount === 'number' ? price.fluxDiscount : 0;
@@ -137,115 +143,102 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function ceil2(value: number): number {
-  return Math.ceil(value * 100) / 100;
+/**
+ * What the local estimate prices against: the chain's rate cards and the
+ * height they are read at (`/apps/deploymentinformation`, `/daemon/getblockcount`).
+ */
+export interface PricingContext {
+  chain: Chain;
+  chainRates: ChainPriceInterval[];
+  height: number;
+}
+
+/** The chain's rate cards and current height, fetched through the load-balanced API. */
+export async function pricingContext(api: FluxClient, chain: Chain): Promise<PricingContext> {
+  const [deployment, info] = await Promise.all([
+    api.get<DeploymentInformation>('/apps/deploymentinformation', { timeoutMs: 30000 }),
+    api.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 }),
+  ]);
+  return { chain, chainRates: deployment.price, height: info.blocks };
+}
+
+/** The domain spec flux-spec prices, read permissively so an invalid spec can still be quoted. */
+function priced(spec: AppSpec, chain: Chain): LegacySpec {
+  return FluxAppSpecV8.deserialize(spec, { chain });
+}
+
+function engine(
+  context: PricingContext,
+  rates: UsdRates,
+  fluxUsdRate?: number,
+): LegacyPricingEngine {
+  return new LegacyPricingEngine({ chainRates: context.chainRates, usdRates: rates, fluxUsdRate });
+}
+
+/** Network months in a term of `expire` blocks at the context's height. */
+export function monthsOf(
+  expire: number,
+  context: Pick<PricingContext, 'chain' | 'height'>,
+): number {
+  return expire / legacyDefaultExpire(context.chain, context.height);
+}
+
+/** Monthly USD price of a specification with the USD table, as FluxOS prices it. */
+export function usdPerMonth(
+  spec: AppSpec,
+  context: PricingContext,
+  rates: UsdRates = DEFAULT_USD_RATES,
+): number {
+  return round2(
+    engine(context, rates).monthlyPrice(priced(spec, context.chain), context.height, rates),
+  );
 }
 
 /**
- * Monthly USD price of a specification, mirroring appPricePerMonth() with the
- * USD table. Per-instance price is a third of the resource total (one
- * instance of three), then multiplied out to the instance count.
+ * Local estimate of the Flux Cloud price for a NEW registration, from flux-spec's
+ * pricing engine: the network's own formula, for instant what-if estimates. It does
+ * not know about update credits or marketplace multipliers, so the network quote
+ * stays authoritative.
  */
-export function usdPerMonth(spec: AppSpec, rates: UsdRates = DEFAULT_USD_RATES): number {
-  const res = totalResources(spec);
-  const enterprisePorts = spec.compose.flatMap((c) => c.ports.filter(isPortEnterprise)).length;
-  let total = res.cpu * rates.cpu * 10 + (res.ram * rates.ram) / 100 + res.hdd * rates.hdd;
-  if (spec.nodes.length || spec.enterprise) total += rates.scope;
-  if (spec.staticip) total += rates.staticip;
-  total += enterprisePorts * rates.port;
-
-  let price = ceil2(total / 3);
-  const extra = spec.instances - 1;
-  if (extra > 0) {
-    if (price < 0.5 && extra > 2) price += extra * 0.5;
-    else price = (Math.ceil(price * extra * 100) + Math.ceil(price * 100)) / 100;
-  }
-  if (price < rates.minUSDPrice) price = Number(rates.minUSDPrice.toFixed(2));
-  return price;
-}
-
-/**
- * Local mirror of the Flux Cloud USD price for a NEW registration, used for
- * instant what-if estimates and to sanity check the network's answer. It does
- * not know about update credits or marketplace multipliers, so the network
- * quote stays authoritative.
- */
-export function estimateUsd(spec: AppSpec, rates: UsdRates = DEFAULT_USD_RATES): number {
-  const months = spec.expire / BLOCKS_PER_MONTH;
-  let price = Number((usdPerMonth(spec, rates) * months).toFixed(2));
-
-  const res = totalResources(spec);
-  if (spec.instances < 4) {
-    if (res.cpu < 3 && res.ram < 6000 && res.hdd < 150) price *= 0.8;
-    else if (res.cpu < 7 && res.ram < 29000 && res.hdd < 370) price *= 0.9;
-  }
-  if (spec.compose.some((c) => c.containerData.includes('g:'))) price *= 0.8;
-
-  price = Number((price * rates.multiplier).toFixed(2));
-  if (price < rates.minUSDPrice) price = rates.minUSDPrice;
-
-  if (months >= 9) price *= 0.88;
-  else if (months >= 6) price *= 0.94;
-  else if (months >= 3) price *= 0.97;
-  price = Number(price.toFixed(2));
-  if (price < rates.minUSDPrice) price = rates.minUSDPrice;
-  return price;
-}
-
-export function estimateQuote(spec: AppSpec, rates: UsdRates, fluxUsdRate: number): Quote {
-  const usd = estimateUsd(spec, rates);
-  const months = spec.expire / BLOCKS_PER_MONTH;
+export function estimateQuote(
+  spec: AppSpec,
+  rates: UsdRates,
+  fluxUsdRate: number,
+  context: PricingContext,
+): Quote {
+  const quote = engine(context, rates, fluxUsdRate).quote(priced(spec, context.chain), {
+    height: context.height,
+  });
+  const months = monthsOf(spec.expire, context);
   return {
-    usd,
-    flux: round2((usd / fluxUsdRate) * rates.fluxmultiplier),
-    fluxDiscountPercent: round2(100 - rates.fluxmultiplier * 100),
+    usd: quote.usd,
+    flux: quote.flux,
+    fluxDiscountPercent: quote.fluxDiscount,
     expireBlocks: spec.expire,
     months: round2(months),
-    usdPerMonth: months > 0 ? round2(usd / months) : usd,
+    usdPerMonth: months > 0 ? round2(quote.usd / months) : quote.usd,
     fluxUsdRate: Number(fluxUsdRate.toFixed(4)),
     source: 'local-estimate',
   };
+}
+
+export function estimateUsd(spec: AppSpec, rates: UsdRates, context: PricingContext): number {
+  return estimateQuote(spec, rates, 1, context).usd;
 }
 
 // ---------------------------------------------------------------------------
 // Consensus floor. Guard only; never quoted.
 // ---------------------------------------------------------------------------
 
-export function chainInterval(table: ChainPriceInterval[], height: number): ChainPriceInterval {
-  const applicable = table.filter((entry) => entry.height < height);
-  const last = applicable[applicable.length - 1];
-  if (!last) throw new Error(`No chain price interval applies at height ${height}`);
-  return last;
-}
-
-function chainPerMonth(spec: AppSpec, interval: ChainPriceInterval): number {
-  const res = totalResources(spec);
-  const enterprisePorts = spec.compose.flatMap((c) => c.ports.filter(isPortEnterprise)).length;
-  let total = res.cpu * interval.cpu * 10 + (res.ram * interval.ram) / 100 + res.hdd * interval.hdd;
-  if (spec.nodes.length || spec.enterprise) total += interval.scope;
-  if (spec.staticip) total += interval.staticip;
-  total += enterprisePorts * interval.port;
-  let price = ceil2(total / 3);
-  const extra = spec.instances - 1;
-  if (extra > 0) {
-    if (price < 0.5 && extra > 2) price += extra * 0.5;
-    else price = (Math.ceil(price * extra * 100) + Math.ceil(price * 100)) / 100;
-  }
-  return price;
-}
-
 /**
- * The minimum FLUX consensus will accept for this message at `height`
- * (messageVerifier.js). For updates the network additionally credits the
- * unused part of the previous term, so the true minimum is lower still; using
- * the registration formula errs on the safe side.
+ * The minimum FLUX consensus accepts for registering this spec at the
+ * context's height. An update is credited the unused part of the previous term,
+ * so its true minimum is lower; using the registration fee errs on the safe side.
  */
-export function consensusMinimumFlux(
-  spec: AppSpec,
-  table: ChainPriceInterval[],
-  height: number,
-): number {
-  const interval = chainInterval(table, height);
-  const required = ceil2(chainPerMonth(spec, interval) * (spec.expire / BLOCKS_PER_MONTH));
-  return Math.max(required, interval.minPrice);
+export function consensusMinimumFlux(spec: AppSpec, context: PricingContext): number {
+  const fee = engine(context, DEFAULT_USD_RATES).registrationFee(
+    priced(spec, context.chain),
+    context.height,
+  );
+  return Number(fee) / 1e8;
 }

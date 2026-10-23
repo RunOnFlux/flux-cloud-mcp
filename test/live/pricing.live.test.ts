@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../../src/config.js';
 import { FluxClient } from '../../src/fluxapi.js';
-import { estimateUsd, fetchUsdRates, quoteFromNetwork } from '../../src/pricing.js';
+import { estimateUsd, fetchUsdRates, pricingContext, quoteFromNetwork } from '../../src/pricing.js';
 import { buildSpecification } from '../../src/spec.js';
 
 const live = process.env.FLUX_LIVE_TESTS === '1';
@@ -25,6 +25,7 @@ test('local USD estimate matches the network quote', { skip: !live }, async () =
   const config = loadConfig();
   const api = new FluxClient(config.apiUrl);
   const rates = await fetchUsdRates(config.statsUrl);
+  const context = await pricingContext(api, config.chain);
   for (const c of cases) {
     const spec = buildSpecification({
       name: `mcpdiff${Math.random().toString(36).slice(2, 8)}`,
@@ -35,8 +36,8 @@ test('local USD estimate matches the network quote', { skip: !live }, async () =
       instances: c.instances,
       months: c.months,
     });
-    const network = await quoteFromNetwork(api, spec);
-    const local = estimateUsd(spec, rates);
+    const network = await quoteFromNetwork(api, spec, context);
+    const local = estimateUsd(spec, rates, context);
     assert.equal(
       local,
       network.usd,

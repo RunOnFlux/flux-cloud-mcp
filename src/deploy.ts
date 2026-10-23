@@ -29,6 +29,7 @@ import {
 import {
   REGISTER_TYPE,
   UPDATE_TYPE,
+  canonicalSpec,
   durabilityWarnings,
   formatSpecification,
   signablePayload,
@@ -178,6 +179,7 @@ export async function plan(
   const isEnterprise = Boolean(options.enterprise) || Boolean(spec.enterprise);
   const errors = validateSpecification(
     options.enterprise ? { ...spec, compose: options.enterprise.compose } : spec,
+    config.chain,
   );
   if (errors.length) throw new Error(`Specification is not valid:\n- ${errors.join('\n- ')}`);
 
@@ -233,15 +235,21 @@ export async function plan(
   if (options.enterprise) log('enterprise components encrypted for the network');
   log(`node ${node.baseUrl} validated the specification (${action})`);
 
-  const [quote, deployment, info, balance] = await Promise.all([
-    quoteFromNetwork(lb, candidate),
+  if (!isEnterprise) assertSignsWhatWasSubmitted(candidate, formatted, config);
+
+  const info = await lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 });
+  const height = info.blocks;
+  const [quote, deployment, balance] = await Promise.all([
+    quoteFromNetwork(lb, candidate, { chain: config.chain, height }),
     lb.get<DeploymentInformation>('/apps/deploymentinformation', { timeoutMs: 30000 }),
-    lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 }),
     explorer(config).balance(wallet.payer.fluxAddress),
   ]);
-  const height = info.blocks;
 
-  const minimum = consensusMinimumFlux(candidate, deployment.price, height);
+  const minimum = consensusMinimumFlux(candidate, {
+    chain: config.chain,
+    chainRates: deployment.price,
+    height,
+  });
   const requiredSat = Math.round(quote.flux * SATOSHIS) + FEE_ALLOWANCE_SAT;
 
   const warnings = durabilityWarnings(
@@ -269,6 +277,24 @@ export async function plan(
     warnings,
     node,
   };
+}
+
+/**
+ * Refuses to go on when the node's formatting of the spec — the object the
+ * owner is about to sign — is not the canonical form of the spec that was
+ * submitted: signing it would authorise a different app.
+ */
+export function assertSignsWhatWasSubmitted(
+  submitted: AppSpec,
+  formatted: AppSpec,
+  config: Config,
+): void {
+  const expected = JSON.stringify(canonicalSpec(submitted, config.chain));
+  if (JSON.stringify(formatted) !== expected) {
+    throw new Error(
+      'The node returned a specification that differs from the one submitted; nothing was signed. Try again, or pin another node with FLUX_NODE_URL.',
+    );
+  }
 }
 
 export interface DeployResult {
@@ -324,7 +350,11 @@ export async function execute(
   if (freshDeployment.address !== prepared.deployment.address) {
     throw new Error('Deployment address changed between quote and payment; nothing was paid.');
   }
-  const minimum = consensusMinimumFlux(prepared.spec, freshDeployment.price, info.blocks + 5);
+  const minimum = consensusMinimumFlux(prepared.spec, {
+    chain: config.chain,
+    chainRates: freshDeployment.price,
+    height: info.blocks + 5,
+  });
   const payFlux = Math.max(prepared.quote.flux, minimum);
   const amountSat = Math.round(payFlux * SATOSHIS);
 

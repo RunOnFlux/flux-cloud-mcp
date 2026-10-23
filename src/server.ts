@@ -31,12 +31,16 @@ import { currentSession, generateIdentity, identityFromWif } from './keys.js';
 import {
   DEFAULT_USD_RATES,
   estimateQuote,
+  estimateUsd,
   fetchFluxUsdRate,
   fetchUsdRates,
+  pricingContext,
   quoteFromNetwork,
 } from './pricing.js';
 import {
   BLOCKS_PER_MONTH,
+  MAX_EXPIRE_BLOCKS,
+  blocksPerMonth,
   buildSpecification,
   componentsOf,
   durabilityWarnings,
@@ -99,7 +103,7 @@ const SpecSchema = z.object({
     .number()
     .int()
     .min(1)
-    .max(1056000)
+    .max(MAX_EXPIRE_BLOCKS)
     .default(BLOCKS_PER_MONTH)
     .describe('Term in blocks; 88000 = 1 month.'),
   nodes: z.array(z.string()).default([]),
@@ -794,9 +798,10 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     },
     async (_args, config) => {
       try {
-        const [rates, fluxUsd] = await Promise.all([
+        const [rates, fluxUsd, context] = await Promise.all([
           fetchUsdRates(config.statsUrl),
           fetchFluxUsdRate(config.ratesUrl).catch(() => null),
+          pricingContext(api(config), config.chain),
         ]);
         const owner = '1FluxCloudPricingExample00000000000';
         const sample = (cpu: number, ram: number, hdd: number, instances: number) =>
@@ -814,8 +819,8 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         ].map(({ label, spec }) => ({
           size: label,
           ...(fluxUsd
-            ? describeQuote(estimateQuote(spec, rates, fluxUsd))
-            : { priceUsd: estimateQuote(spec, rates, 1).usd }),
+            ? describeQuote(estimateQuote(spec, rates, fluxUsd, context))
+            : { priceUsd: estimateUsd(spec, rates, context) }),
         }));
         return ok({
           currency: 'USD',
@@ -839,7 +844,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           formula:
             'monthly USD = ceil2((cpu*rate*10 + ram*rate/100 + hdd*rate + surcharges) / 3) * instances, min $0.99; FLUX = USD / rate * (1 - discount)',
           fluxUsdRate: fluxUsd,
-          blocksPerMonth: BLOCKS_PER_MONTH,
+          blocksPerMonth: blocksPerMonth(config.chain),
           examples,
           ratesSource: rates === DEFAULT_USD_RATES ? 'bundled' : config.statsUrl,
         });
@@ -870,7 +875,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     async ({ owner, ...input }, config) => {
       try {
         const spec = buildSpecification({ ...input, owner: ownerOf(config, owner) });
-        const errors = validateSpecification(spec);
+        const errors = validateSpecification(spec, config.chain);
         return ok({
           spec,
           valid: errors.length === 0,
@@ -900,7 +905,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     async ({ spec, network }, config) => {
       try {
         const formatted = formatSpecification({ ...spec, owner: ownerOf(config, spec.owner) });
-        const errors = validateSpecification(formatted);
+        const errors = validateSpecification(formatted, config.chain);
         const warnings = durabilityWarnings(formatted);
         if (errors.length || !network)
           return ok({ valid: errors.length === 0, errors, warnings, spec: formatted });
@@ -947,10 +952,11 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     async ({ spec }, config) => {
       try {
         const formatted = formatSpecification({ ...spec, owner: ownerOf(config, spec.owner) });
-        const errors = validateSpecification(formatted);
+        const errors = validateSpecification(formatted, config.chain);
         if (errors.length) return ok({ valid: false, errors });
+        const context = await pricingContext(api(config), config.chain);
         const [quote, existing] = await Promise.all([
-          quoteFromNetwork(api(config), formatted),
+          quoteFromNetwork(api(config), formatted, context),
           publishedSpec(api(config), formatted.name),
         ]);
         return ok({
@@ -1434,7 +1440,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             stratus: count['stratus-enabled'] ?? null,
           },
           blockHeight: info.blocks,
-          blocksPerMonth: BLOCKS_PER_MONTH,
+          blocksPerMonth: blocksPerMonth(config.chain),
           fluxUsdRate: rate,
           deploymentAddress: deployment.address,
           api: config.apiUrl,

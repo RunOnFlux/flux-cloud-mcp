@@ -1,45 +1,49 @@
 /**
  * Flux v8 application specifications.
  *
- * The owner signs `JSON.stringify(formattedSpec)` and FluxOS re-formats the
- * spec server-side before verifying, so key ORDER is part of the contract:
- * `formatSpecification` reproduces `specificationFormatter()` in
- * ZelBack/src/services/utils/appUtilities.js byte for byte.
+ * Every rule the network holds a spec to — validation, the canonical form the
+ * owner signs, banned and premium ports, term lengths — is flux-spec's. This
+ * module turns a caller's partial input into a complete spec and adds advice
+ * the network does not enforce.
  */
+
+import {
+  Chain,
+  MAX_SUBSCRIPTION_SECONDS,
+  ValidationError,
+  ValidationPurpose,
+  buildSignaturePayload,
+} from '@runonflux/flux-spec';
+import { AppComponentV8, FluxAppSpecV8 } from '@runonflux/flux-spec-backend';
+import { PORT_TIER, classifyPort, legacyDefaultExpire } from '@runonflux/flux-spec-policy';
 
 export const SPEC_VERSION = 8;
 export const REGISTER_TYPE = 'fluxappregister';
 export const UPDATE_TYPE = 'fluxappupdate';
 export const MESSAGE_VERSION = 1;
 
-/** One network month in blocks after the PON fork (30 s blocks). */
-export const BLOCKS_PER_MONTH = 88000;
-export const PON_FORK_HEIGHT = 2020000;
-export const MAX_EXPIRE_BLOCKS = 1056000; // 12 months
+export const MAINNET = Chain.named('main');
 
-const APP_NAME_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
-const BANNED_PORTS: Array<number | [number, number]> = [
-  [16100, 16299],
-  [26100, 26299],
-  [30000, 30099],
-  8384,
-  27017,
-  22,
-  23,
-  25,
-  3389,
-  5900,
-  5800,
-  161,
-  512,
-  513,
-  5901,
-  3388,
-  4444,
-  123,
-  53,
-];
-const ENTERPRISE_PORTS: Array<number | [number, number]> = [[0, 1023], 8080, 8081, 8443, 6667];
+/** A height in the chain's current block-time era, which a new registration is judged in. */
+export function currentEraHeight(chain: Chain): number {
+  return chain.blockTimes.at(-1)!.fromHeight;
+}
+
+/** One network month in blocks, in the chain's current era. */
+export function blocksPerMonth(chain: Chain = MAINNET): number {
+  return legacyDefaultExpire(chain, currentEraHeight(chain));
+}
+
+/** The longest term the network sells at once, in blocks, in the chain's current era. */
+export function maxExpireBlocks(chain: Chain = MAINNET): number {
+  return Math.floor(MAX_SUBSCRIPTION_SECONDS / chain.blockSecondsAt(currentEraHeight(chain)));
+}
+
+/** One network month on mainnet, in blocks. */
+export const BLOCKS_PER_MONTH = blocksPerMonth();
+
+/** The longest mainnet term, in blocks (12 months). */
+export const MAX_EXPIRE_BLOCKS = maxExpireBlocks();
 
 export interface AppComponent {
   name: string;
@@ -117,8 +121,12 @@ export function componentsOf(spec: PublishedAppSpec | AppSpec): AppComponent[] {
   ];
 }
 
-export function expireOf(spec: PublishedAppSpec | AppSpec): number {
-  return typeof spec.expire === 'number' ? spec.expire : BLOCKS_PER_MONTH;
+/** A spec's term in blocks; a spec with none (v1-v5) has the default lifetime at the height it registered. */
+export function expireOf(spec: PublishedAppSpec | AppSpec, chain: Chain = MAINNET): number {
+  if (typeof spec.expire === 'number') return spec.expire;
+  const height =
+    'height' in spec && typeof spec.height === 'number' ? spec.height : currentEraHeight(chain);
+  return legacyDefaultExpire(chain, height);
 }
 
 /** A published spec as a complete v8-shaped object, for updates and summaries. */
@@ -132,14 +140,8 @@ export function normalizePublished(
   };
 }
 
-function matches(port: number, list: Array<number | [number, number]>): boolean {
-  return list.some((entry) =>
-    Array.isArray(entry) ? port >= entry[0] && port <= entry[1] : entry === port,
-  );
-}
-
-export const isPortBanned = (port: number): boolean => matches(port, BANNED_PORTS);
-export const isPortEnterprise = (port: number): boolean => matches(port, ENTERPRISE_PORTS);
+export const isPortBanned = (port: number): boolean => AppComponentV8.isBannedHostPort(port);
+export const isPortEnterprise = (port: number): boolean => classifyPort(port) === PORT_TIER.PREMIUM;
 
 export function formatComponent(component: ComponentInput): AppComponent {
   return {
@@ -198,86 +200,48 @@ export function formatSpecification(spec: SpecInput & { owner: string }): AppSpe
   return formatted;
 }
 
-/** Local mirror of the node-side sanity checks, so failures surface before anything is paid. */
-export function validateSpecification(spec: AppSpec): string[] {
+/** A flux-spec validation entry as one line: where, then what. */
+function describeEntry(entry: { path: Array<string | number>; message: string }): string {
+  return entry.path.length ? `${entry.path.join('.')}: ${entry.message}` : entry.message;
+}
+
+/**
+ * Everything the network would refuse in this specification as a registration,
+ * judged by flux-spec as a node judges it, plus two checks the network does not
+ * make but that stop an app installing: an image with no tag, and one host port
+ * used by two components.
+ */
+export function validateSpecification(spec: AppSpec, chain: Chain = MAINNET): string[] {
   const errors: string[] = [];
-  const push = (m: string) => errors.push(m);
-
-  if (spec.version !== SPEC_VERSION)
-    push(`only version ${SPEC_VERSION} specifications are supported`);
-  if (!spec.name || spec.name.length > 63) push('name must be 1-63 characters');
-  else if (!APP_NAME_REGEX.test(spec.name))
-    push('name may only contain a-z A-Z 0-9 and inner hyphens');
-  if (/^(zel|flux)/i.test(spec.name)) push('name may not start with "zel" or "flux"');
-  if (spec.name.toLowerCase() === 'watchtower') push('name "watchtower" is reserved');
-  if (!spec.description || spec.description.length > 256)
-    push('description must be 1-256 characters');
-  if (!/^1[a-km-zA-HJ-NP-Z1-9]{25,34}$/.test(spec.owner))
-    push(`owner ${spec.owner} is not a Flux ID (ZelID) address`);
-
-  if (spec.enterprise === '' && spec.compose.length < 1) push('at least one component is required');
-  if (spec.compose.length > 10) push('at most 10 components are allowed');
-
-  const seenNames = new Set<string>();
+  try {
+    FluxAppSpecV8.fromSubmission(spec, { purpose: ValidationPurpose.REGISTRATION, chain });
+  } catch (error) {
+    if (!ValidationError.isValidationError(error)) throw error;
+    errors.push(...error.errors.map(describeEntry));
+  }
   const seenPorts = new Set<number>();
   spec.compose.forEach((c, i) => {
     const at = `component[${i}] ${c.name || ''}`.trim();
-    if (!c.name || c.name.length > 63) push(`${at}: name must be 1-63 characters`);
-    else if (!APP_NAME_REGEX.test(c.name))
-      push(`${at}: name may only contain a-z A-Z 0-9 and inner hyphens`);
-    if (seenNames.has(c.name)) push(`${at}: duplicate component name`);
-    seenNames.add(c.name);
-    if (!c.description || c.description.length > 256)
-      push(`${at}: description must be 1-256 characters`);
-    if (!c.repotag || c.repotag.length > 200) push(`${at}: repotag must be 1-200 characters`);
-    else if (!c.repotag.includes(':'))
-      push(`${at}: repotag must include an explicit tag, e.g. nginx:1.27`);
-    if (!c.containerData || c.containerData.length < 2 || c.containerData.length > 200) {
-      push(`${at}: containerData must be an absolute path of 2-200 characters`);
-    }
-    if (c.ports.length !== c.containerPorts.length) {
-      push(`${at}: ports and containerPorts must have the same length`);
-    }
-    if (c.domains.length !== c.ports.length) {
-      push(`${at}: domains must have one entry per port (use "" for none)`);
+    if (c.repotag && !/:[^/]+$/.test(c.repotag) && !c.repotag.includes('@')) {
+      errors.push(`${at}: repotag must include an explicit tag, e.g. nginx:1.27`);
     }
     c.ports.forEach((p) => {
-      if (!Number.isInteger(p) || p < 1 || p > 65535) push(`${at}: port ${p} is out of range`);
-      else if (isPortBanned(p)) push(`${at}: port ${p} is reserved by the network`);
-      if (seenPorts.has(p)) push(`${at}: port ${p} is used twice in this app`);
+      if (seenPorts.has(p)) errors.push(`${at}: port ${p} is used twice in this app`);
       seenPorts.add(p);
     });
-    c.containerPorts.forEach((p) => {
-      if (!Number.isInteger(p) || p < 1 || p > 65535)
-        push(`${at}: containerPort ${p} is out of range`);
-    });
-    if (!(c.cpu >= 0.1) || Math.round(c.cpu * 10) !== c.cpu * 10)
-      push(`${at}: cpu must be >= 0.1 in 0.1 steps`);
-    if (c.cpu > 15) push(`${at}: cpu must be <= 15`);
-    if (!(c.ram >= 100) || c.ram % 100 !== 0) push(`${at}: ram must be >= 100 in 100 MB steps`);
-    if (c.ram > 59000) push(`${at}: ram must be <= 59000 MB`);
-    if (!(c.hdd >= 1) || !Number.isInteger(c.hdd))
-      push(`${at}: hdd must be a whole number of GB >= 1`);
-    if (c.hdd > 820) push(`${at}: hdd must be <= 820 GB`);
-    if (c.environmentParameters.length > 20) push(`${at}: at most 20 environment parameters`);
-    if (c.commands.length > 20) push(`${at}: at most 20 commands`);
-    c.environmentParameters.forEach((e) => {
-      if (!e.includes('=')) push(`${at}: environment parameter "${e}" must be KEY=value`);
-    });
   });
-
-  if (!Number.isInteger(spec.instances) || spec.instances < 1 || spec.instances > 100) {
-    push('instances must be an integer between 1 and 100');
-  }
-  if (!Number.isInteger(spec.expire) || spec.expire < 1)
-    push('expire must be a positive number of blocks');
-  if (spec.expire > MAX_EXPIRE_BLOCKS)
-    push(`expire must be <= ${MAX_EXPIRE_BLOCKS} blocks (12 months)`);
-  if (spec.contacts.length > 5) push('at most 5 contacts');
-  if (spec.nodes.length > 120) push('at most 120 target nodes');
-  if (spec.geolocation.length > 10) push('at most 10 geolocation rules');
-
   return errors;
+}
+
+/**
+ * The canonical form of a specification: the exact object a node formats it to
+ * and the owner signs. Throws when the network would refuse the spec.
+ */
+export function canonicalSpec(spec: AppSpec, chain: Chain = MAINNET): AppSpec {
+  return FluxAppSpecV8.fromSubmission(spec, {
+    purpose: ValidationPurpose.REGISTRATION,
+    chain,
+  }).toCanonical() as unknown as AppSpec;
 }
 
 /**
@@ -303,7 +267,7 @@ export function durabilityWarnings(spec: AppSpec): string[] {
 
 /** The exact byte string that the owner signs. */
 export function signablePayload(formatted: AppSpec, timestamp: number, type: string): string {
-  return type + MESSAGE_VERSION + JSON.stringify(formatted) + timestamp;
+  return buildSignaturePayload(type, MESSAGE_VERSION, formatted, timestamp);
 }
 
 // ---------------------------------------------------------------------------
@@ -422,11 +386,4 @@ export function buildSpecification(input: SimpleApp): AppSpec {
     nodes: input.nodes ?? [],
     staticip: input.staticip ?? false,
   });
-}
-
-export function totalResources(spec: AppSpec): { cpu: number; ram: number; hdd: number } {
-  return spec.compose.reduce(
-    (acc, c) => ({ cpu: acc.cpu + c.cpu, ram: acc.ram + c.ram, hdd: acc.hdd + c.hdd }),
-    { cpu: 0, ram: 0, hdd: 0 },
-  );
 }

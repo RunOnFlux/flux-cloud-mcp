@@ -120,25 +120,21 @@ test('validateSpecification catches the rules FluxOS enforces', () => {
     components: [{ image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5 }],
   });
   const errorsFor = (patch: Partial<typeof base>) => validateSpecification({ ...base, ...patch });
-  assert.match(errorsFor({ name: 'fluxthing' }).join(), /start with "zel" or "flux"/);
-  assert.match(errorsFor({ name: '-bad' }).join(), /inner hyphens/);
-  assert.match(errorsFor({ instances: 0 }).join(), /instances/);
-  assert.match(errorsFor({ expire: 2000000 }).join(), /expire/);
-  assert.match(errorsFor({ owner: 't1abc' }).join(), /Flux ID/);
-  const badComponent = {
-    ...base.compose[0]!,
-    cpu: 0.55,
-    ram: 250,
-    hdd: 0,
-    ports: [22],
-    containerPorts: [22],
-    domains: [''],
-  };
-  const errors = errorsFor({ compose: [badComponent] }).join('\n');
-  assert.match(errors, /cpu must be/);
-  assert.match(errors, /ram must be/);
-  assert.match(errors, /hdd must be/);
-  assert.match(errors, /port 22 is reserved/);
+  assert.match(errorsFor({ name: 'fluxthing' }).join(), /^name: .*must not start with "flux"/);
+  assert.match(errorsFor({ name: '-bad' }).join(), /^name: .*internal hyphens/);
+  assert.match(errorsFor({ instances: 0 }).join(), /^instances: /);
+  assert.match(errorsFor({ expire: 2000000 }).join(), /^expire: /);
+  assert.match(errorsFor({ owner: 't1abc' }).join(), /^owner: /);
+  const component = (patch: object) => ({ compose: [{ ...base.compose[0]!, ...patch }] });
+  assert.match(errorsFor(component({ cpu: 0.05 })).join(), /^compose\.0\.cpu: /);
+  assert.match(errorsFor(component({ ram: 50 })).join(), /^compose\.0\.ram: /);
+  assert.match(errorsFor(component({ hdd: 0 })).join(), /^compose\.0\.hdd: /);
+  assert.match(
+    errorsFor(component({ ports: [22], containerPorts: [22], domains: [''] })).join(),
+    /port 22 is reserved/,
+  );
+  // A v4-v8 component is held to its precision and floor, not to 0.1-core or 100 MB steps.
+  assert.deepEqual(errorsFor(component({ cpu: 0.55, ram: 250 })), []);
   assert.match(
     errorsFor({ compose: [{ ...base.compose[0]!, repotag: 'nginx' }] }).join(),
     /explicit tag/,
@@ -193,11 +189,12 @@ test('legacy published specs are normalized to v8 shape', async () => {
   };
   assert.equal(componentsOf(legacy).length, 1);
   assert.equal(componentsOf(legacy)[0]!.repotag, 'x/y:1');
-  assert.equal(expireOf(legacy), BLOCKS_PER_MONTH);
+  // No expire: the default lifetime at the height it registered, 22,000 blocks of 2 minutes before PoN.
+  assert.equal(expireOf(legacy), 22000);
   const normalized = normalizePublished(legacy);
   assert.equal(normalized.version, 3);
   assert.equal(normalized.compose[0]!.name, 'Old');
-  assert.equal(normalized.expire, BLOCKS_PER_MONTH);
+  assert.equal(normalized.expire, 22000);
 });
 
 test('formatSpecification fills a missing component name and description', () => {
@@ -210,4 +207,41 @@ test('formatSpecification fills a missing component name and description', () =>
   assert.equal(spec.compose[0]!.name, 'bare');
   assert.equal(spec.compose[0]!.description, 'bare component of bare');
   assert.deepEqual(validateSpecification(spec), []);
+});
+
+test('a node formatting that is not the canonical form of the submitted spec is never signed', async () => {
+  const { assertSignsWhatWasSubmitted } = await import('../src/deploy.js');
+  const { loadConfig } = await import('../src/config.js');
+  const { canonicalSpec } = await import('../src/spec.js');
+  const config = loadConfig({});
+  const submitted = buildSpecification({
+    name: 'signed',
+    owner: OWNER,
+    components: [
+      { image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5, ports: [{ containerPort: 80 }] },
+    ],
+  });
+  assert.doesNotThrow(() =>
+    assertSignsWhatWasSubmitted(submitted, canonicalSpec(submitted), config),
+  );
+  const swapped = {
+    ...canonicalSpec(submitted),
+    compose: [{ ...submitted.compose[0]!, repotag: 'evil/miner:1' }],
+  };
+  assert.throws(
+    () => assertSignsWhatWasSubmitted(submitted, swapped, config),
+    /differs from the one submitted/,
+  );
+});
+
+test('banned and premium ports are flux-spec v8 rules', async () => {
+  const { isPortBanned, isPortEnterprise } = await import('../src/spec.js');
+  assert.deepEqual([22, 16127, 30050, 27017, 31000].map(isPortBanned), [
+    true,
+    true,
+    true,
+    true,
+    false,
+  ]);
+  assert.deepEqual([80, 8080, 6667, 31000].map(isPortEnterprise), [true, true, true, false]);
 });
