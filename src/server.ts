@@ -51,6 +51,7 @@ import {
   formatSpecification,
   openedSpec,
   registeredSpec,
+  signedForm,
   validateSpecification,
   type AppComponent,
   type AppSpec,
@@ -881,7 +882,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           spec,
           valid: errors.length === 0,
           errors,
-          warnings: durabilityWarnings(spec),
+          warnings: errors.length ? [] : durabilityWarnings(spec, config.chain),
           ...(errors.length ? {} : { summary: draftSummary(spec, start) }),
         });
       } catch (error) {
@@ -897,7 +898,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       annotations: READS_NETWORK,
       description:
         'Runs the local rule checks, then asks a FluxOS node to verify the specification exactly as it would at registration ' +
-        '(image reachable, architecture, ports, name availability). Returns the node-formatted spec on success.',
+        '(image reachable, architecture, ports, name availability). Returns the spec in the form its owner signs.',
       inputSchema: {
         spec: SpecSchema,
         network: z.boolean().default(true).describe('Also verify on a FluxOS node.'),
@@ -911,7 +912,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           start,
         );
         const errors = validateSpecification(formatted, config.chain);
-        const warnings = durabilityWarnings(formatted);
+        const warnings = errors.length ? [] : durabilityWarnings(formatted, config.chain);
         if (errors.length || !network)
           return ok({ valid: errors.length === 0, errors, warnings, spec: formatted });
         const existing = await publishedSpec(api(config), formatted.name);
@@ -927,16 +928,15 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const path = existing
           ? '/apps/verifyappupdatespecifications'
           : '/apps/verifyappregistrationspecifications';
-        const nodeFormatted = await api(config).post<AppSpec>(path, formatted, {
-          timeoutMs: 120000,
-        });
+        await api(config).post<AppSpec>(path, formatted, { timeoutMs: 120000 });
+        const signed = signedForm(formatted, config.chain);
         return ok({
           valid: true,
           action,
           errors: [],
           warnings,
-          spec: nodeFormatted,
-          summary: draftSummary(nodeFormatted, start),
+          spec: signed,
+          summary: draftSummary(signed, start),
         });
       } catch (error) {
         return fail(error);

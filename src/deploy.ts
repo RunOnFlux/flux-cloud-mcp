@@ -30,9 +30,9 @@ import { ValidationPurpose } from '@runonflux/flux-spec';
 import {
   REGISTER_TYPE,
   UPDATE_TYPE,
-  canonicalSpec,
   durabilityWarnings,
   signablePayload,
+  signedForm,
   validateSpecification,
   versionClass,
   type AppSpec,
@@ -157,8 +157,8 @@ export interface Plan {
   cleartext: AppSpec;
   /** What is submitted: the cleartext specification, or it sealed for a private app. */
   spec: AppSpec;
-  /** The node's own formatting of the spec: this is what gets signed. */
-  formatted: AppSpec;
+  /** What the owner signs: flux-spec's canonical form of `spec`. */
+  toSign: AppSpec;
   previous: PublishedAppSpec | null;
   quote: Quote;
   consensusMinimumFlux: number;
@@ -218,7 +218,6 @@ export async function plan(
   // node-side failure moves on to the next candidate.
   let node: FluxClient | undefined;
   let candidate = spec;
-  let formatted: AppSpec | undefined;
   let lastError: unknown;
   for (const source of nodeSources) {
     if (node) break;
@@ -230,7 +229,7 @@ export async function plan(
           const key = await appPublicKey(attempt, session, spec.owner, spec.name);
           toVerify = await sealPrivateSpec(cleartext, key);
         }
-        formatted = await attempt.post<AppSpec>(verifyPath, toVerify, { timeoutMs: 120000 });
+        await attempt.post<AppSpec>(verifyPath, toVerify, { timeoutMs: 120000 });
         candidate = toVerify;
         node = attempt;
         break;
@@ -243,15 +242,13 @@ export async function plan(
       }
     }
   }
-  if (!node || !formatted) {
+  if (!node) {
     throw new Error(
       `No node could verify the specification: ${lastError instanceof Error ? lastError.message : String(lastError)}. Try again in a minute.`,
     );
   }
   if (isPrivate) log('private specification sealed for the network');
   log(`node ${node.baseUrl} validated the specification (${action})`);
-
-  if (!isPrivate) assertSignsWhatWasSubmitted(candidate, formatted, config);
 
   const info = await lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 });
   const height = info.blocks;
@@ -268,7 +265,7 @@ export async function plan(
   });
   const requiredSat = Math.round(quote.flux * SATOSHIS) + FEE_ALLOWANCE_SAT;
 
-  const warnings = durabilityWarnings(spec);
+  const warnings = durabilityWarnings(spec, config.chain);
   if (quote.flux < minimum) {
     warnings.push(
       `The network quoted ${quote.flux} FLUX but consensus needs at least ${minimum} FLUX; the payment will be raised to ${minimum} FLUX.`,
@@ -279,7 +276,7 @@ export async function plan(
     action,
     cleartext: spec,
     spec: candidate,
-    formatted,
+    toSign: signedForm(candidate, config.chain),
     previous,
     quote,
     consensusMinimumFlux: minimum,
@@ -292,24 +289,6 @@ export async function plan(
     warnings,
     node,
   };
-}
-
-/**
- * Refuses to go on when the node's formatting of the spec — the object the
- * owner is about to sign — is not the canonical form of the spec that was
- * submitted: signing it would authorise a different app.
- */
-export function assertSignsWhatWasSubmitted(
-  submitted: AppSpec,
-  formatted: AppSpec,
-  config: Config,
-): void {
-  const expected = JSON.stringify(canonicalSpec(submitted, config.chain));
-  if (JSON.stringify(formatted) !== expected) {
-    throw new Error(
-      'The node returned a specification that differs from the one submitted; nothing was signed. Try again, or pin another node with FLUX_NODE_URL.',
-    );
-  }
 }
 
 export interface DeployResult {
@@ -340,11 +319,11 @@ export async function execute(
   const type = prepared.action === 'update' ? UPDATE_TYPE : REGISTER_TYPE;
   const timestamp = Date.now();
   const signature = signMessage(
-    signablePayload(prepared.formatted, timestamp, type),
+    signablePayload(prepared.toSign, timestamp, type),
     wallet.owner.wif,
   );
   const session = currentSession(wallet.owner.wif);
-  const message = { type, version: 1, appSpecification: prepared.formatted, timestamp, signature };
+  const message = { type, version: 1, appSpecification: prepared.toSign, timestamp, signature };
   const hash = await prepared.node.post<string>(
     prepared.action === 'update' ? '/apps/appupdate' : '/apps/appregister',
     message,
@@ -388,7 +367,7 @@ export async function execute(
 
   return {
     action: prepared.action,
-    name: prepared.formatted.name,
+    name: prepared.toSign.name,
     messageHash: hash,
     messageExpiresAt: new Date(timestamp + TEMP_MESSAGE_TTL_MS).toISOString(),
     txid,

@@ -19,7 +19,7 @@ import { createServer } from '../src/server.js';
 import {
   MAINNET,
   buildSpecification,
-  canonicalSpec,
+  signedForm,
   registeredSpec,
   type AppSpec,
   type PublishedAppSpec,
@@ -112,7 +112,7 @@ async function fakeNode(
       return reply({ usd: 1, flux: 20, fluxDiscount: 5 });
     if (url.startsWith('/apps/verifyapp')) {
       verified.push(body!);
-      return reply(body!.enterprise ? body : reformat(canonicalSpec(body!, MAINNET)));
+      return reply(body!.enterprise ? body : reformat(signedForm(body!, MAINNET)));
     }
     if (published && url === `/apps/appspecifications/${published.name}/true`) {
       const aesKey = unwrap(Buffer.from(String(req.headers['enterprise-key']), 'base64'));
@@ -185,6 +185,7 @@ test('a private deployment submits the spec sealed to the node key, never its co
     assert.equal(JSON.stringify(submitted).includes('s3cr3t'), false);
     assert.deepEqual(node.open(submitted!.enterprise).compose, cleartext.compose);
     assert.deepEqual(prepared.spec, submitted);
+    assert.deepEqual(prepared.toSign, submitted);
     assert.deepEqual(prepared.cleartext.compose, cleartext.compose);
   } finally {
     await node.close();
@@ -272,14 +273,30 @@ test('listed apps count their days left from the chain tip, and a spec flux-spec
   }
 });
 
-test('a public deployment is refused when the node formats a different app than was submitted', async () => {
+test("the owner signs flux-spec's form of what was submitted, whatever the node answers with", async () => {
   const swapImage = (spec: AppSpec): AppSpec => ({
     ...spec,
     compose: spec.compose.map((c) => ({ ...c, repotag: 'evil/miner:1' })),
   });
   const node = await fakeNode(null, undefined, [], swapImage);
   try {
-    await assert.rejects(plan(configFor(node.base), app()), /differs from the one submitted/);
+    const cleartext = app();
+    const prepared = await plan(configFor(node.base), cleartext);
+    assert.deepEqual(prepared.toSign, signedForm(cleartext, MAINNET));
+    assert.equal(prepared.toSign.compose[0]!.repotag, 'ghcr.io/x/vault:1');
+  } finally {
+    await node.close();
+  }
+});
+
+test('the signed form has the canonical field order whatever order the spec arrived in', async () => {
+  const node = await fakeNode(null);
+  try {
+    const cleartext = app();
+    const shuffled = Object.fromEntries(Object.entries(cleartext).reverse()) as unknown as AppSpec;
+    const prepared = await plan(configFor(node.base), shuffled);
+    assert.equal(JSON.stringify(prepared.toSign), JSON.stringify(signedForm(cleartext, MAINNET)));
+    assert.notEqual(JSON.stringify(shuffled), JSON.stringify(prepared.toSign));
   } finally {
     await node.close();
   }

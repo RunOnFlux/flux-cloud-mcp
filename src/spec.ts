@@ -19,7 +19,7 @@ import {
   type AppComponent as DomainComponent,
   type AppSpec as DomainSpec,
 } from '@runonflux/flux-spec';
-import { RegisteredSpec } from '@runonflux/flux-spec-backend';
+import { RegisteredSpec, deserializeSpec } from '@runonflux/flux-spec-backend';
 import { PORT_TIER, classifyPort } from '@runonflux/flux-spec-policy';
 
 export const SPEC_VERSION = 8;
@@ -229,36 +229,32 @@ export function validateSpecification(spec: AppSpec, chain: Chain = MAINNET): st
 }
 
 /**
- * The canonical form of a specification: the exact object a node formats it to
- * and the owner signs. Throws when the network would refuse the spec.
+ * The form the owner signs: flux-spec's canonical form of the document
+ * submitted, cleartext or sealed. Nodes verify the signature over this form.
  */
-export function canonicalSpec(spec: AppSpec, chain: Chain = MAINNET): AppSpec {
-  return versionClass(spec.version)
-    .fromSubmission(spec, {
-      purpose: ValidationPurpose.REGISTRATION,
-      chain,
-    })
-    .toCanonical() as unknown as AppSpec;
+export function signedForm(spec: AppSpec, chain: Chain = MAINNET): AppSpec {
+  return deserializeSpec(spec, { chain }).toCanonical() as unknown as AppSpec;
 }
 
 /**
- * Non-fatal advice. Flux reschedules instances when nodes go away, so state
- * that lives on one node is lost with it unless the mount is replicated.
+ * Non-fatal advice on a spec the network accepts. Flux reschedules instances
+ * when nodes go away, so data with no sync mode, which lives on one node, is
+ * lost with it.
  */
-export function durabilityWarnings(spec: AppSpec): string[] {
+export function durabilityWarnings(spec: AppSpec, chain: Chain = MAINNET): string[] {
   const warnings: string[] = [];
-  spec.compose.forEach((component) => {
-    const primary = String(component.containerData).split('|')[0] ?? '';
-    if (!/^[rgs]+:/.test(primary)) {
+  for (const component of componentList(deserializeSpec(spec, { chain }))) {
+    if (component.persistentStorage.sync === null) {
       warnings.push(
-        `${component.name}: containerData "${primary}" is node-local, so its data is lost when the instance moves. Prefix it with "r:" to replicate across instances, or "g:" for primary/standby.`,
+        `${component.name}: its data has no sync mode, so it stays on one node and is lost when the instance moves. Use syncFirst ("r:" in a v8 containerData) to replicate it across instances, or activeStandby ("g:") for primary/standby.`,
       );
     }
-    component.ports.forEach((p) => {
-      if (isPortEnterprise(p))
-        warnings.push(`${component.name}: port ${p} is an enterprise port and is billed extra.`);
-    });
-  });
+    for (const port of component.hostPorts()) {
+      if (isPortEnterprise(port)) {
+        warnings.push(`${component.name}: port ${port} is an enterprise port and is billed extra.`);
+      }
+    }
+  }
   return warnings;
 }
 

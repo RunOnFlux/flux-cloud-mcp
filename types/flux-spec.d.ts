@@ -39,7 +39,11 @@ declare module '@runonflux/flux-spec' {
     readonly cpu: number;
     /** MB. */
     readonly memory: number;
-    readonly persistentStorage: { readonly sizeGb: number };
+    /** `sync` is null for data that lives on one node. */
+    readonly persistentStorage: {
+      readonly sizeGb: number;
+      readonly sync: { readonly mode: string } | null;
+    };
     hostPorts(): number[];
     containerPorts(): number[];
     /** The name FluxOS gives this component's container in `appName`. */

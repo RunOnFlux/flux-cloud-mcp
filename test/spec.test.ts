@@ -168,7 +168,7 @@ test('validateSpecification catches the rules FluxOS enforces', () => {
   assert.match(duplicate[0]!, /Duplicate hostPort 31555 \(also in ok\)$/);
 });
 
-test('durabilityWarnings flags node-local data and enterprise ports', () => {
+test('durabilityWarnings flags data with no sync mode and enterprise ports', () => {
   const spec = buildSpecification(
     {
       name: 'w',
@@ -187,8 +187,12 @@ test('durabilityWarnings flags node-local data and enterprise ports', () => {
     START,
   );
   const warnings = durabilityWarnings(spec).join('\n');
-  assert.match(warnings, /node-local/);
+  assert.match(warnings, /no sync mode/);
   assert.match(warnings, /enterprise port/);
+  for (const containerData of ['r:/data', 'g:/data', 's:/data']) {
+    const synced = { ...spec, compose: [{ ...spec.compose[0]!, containerData, ports: [31080] }] };
+    assert.deepEqual(durabilityWarnings(synced), [], containerData);
+  }
 });
 
 test('a published legacy spec is read through its registration: one component, the default term', () => {
@@ -255,34 +259,6 @@ test('formatSpecification fills a missing component name and description', () =>
   assert.equal(spec.compose[0]!.name, 'bare');
   assert.equal(spec.compose[0]!.description, 'bare component of bare');
   assert.deepEqual(validateSpecification(spec), []);
-});
-
-test('a node formatting that is not the canonical form of the submitted spec is never signed', async () => {
-  const { assertSignsWhatWasSubmitted } = await import('../src/deploy.js');
-  const { loadConfig } = await import('../src/config.js');
-  const { canonicalSpec } = await import('../src/spec.js');
-  const config = loadConfig({});
-  const submitted = buildSpecification(
-    {
-      name: 'signed',
-      owner: OWNER,
-      components: [
-        { image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5, ports: [{ containerPort: 80 }] },
-      ],
-    },
-    START,
-  );
-  assert.doesNotThrow(() =>
-    assertSignsWhatWasSubmitted(submitted, canonicalSpec(submitted), config),
-  );
-  const swapped = {
-    ...canonicalSpec(submitted),
-    compose: [{ ...submitted.compose[0]!, repotag: 'evil/miner:1' }],
-  };
-  assert.throws(
-    () => assertSignsWhatWasSubmitted(submitted, swapped, config),
-    /differs from the one submitted/,
-  );
 });
 
 test('premium ports are flux-spec pricing tiers', async () => {
