@@ -7,6 +7,8 @@ import {
   selectSpendable,
   DUST_LIMIT,
 } from '../src/chain.js';
+import utxolib from '@runonflux/utxo-lib';
+import { Chain } from '@runonflux/flux-spec';
 import { generateIdentity } from '../src/keys.js';
 
 const utxo = (satoshis: number, confirmations = 10, coinbase = false) => ({
@@ -35,12 +37,12 @@ test('input selection covers amount plus an honest fee', () => {
   assert.throws(() => selectInputs([utxo(1e8)], 2e8, 64), /Insufficient funds/);
 });
 
-test('a payment carries the hash in an OP_RETURN and pays the deployment address', () => {
+test('a payment pays the network address, then change, with the hash last', () => {
   const payer = generateIdentity();
   const hash = 'f'.repeat(64);
   const payment = buildPayment({
     wif: payer.wif,
-    to: 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
+    chain: Chain.MAIN,
     amountSat: 193200000,
     message: hash,
     utxos: [{ ...utxo(3e8), txid: 'b'.repeat(64) }],
@@ -50,18 +52,33 @@ test('a payment carries the hash in an OP_RETURN and pays the deployment address
   assert.ok(payment.fee < 1000);
   assert.ok(payment.change > DUST_LIMIT);
   assert.match(payment.txid, /^[0-9a-f]{64}$/);
-  // the OP_RETURN payload is the ascii hash
-  assert.ok(payment.hex.includes(Buffer.from(hash, 'utf8').toString('hex')));
+  const network = utxolib.networks.flux;
+  const outs = utxolib.Transaction.fromHex(payment.hex, network).outs;
+  assert.equal(outs.length, 3);
+  assert.equal(
+    utxolib.address.fromOutputScript(outs[0]!.script, network),
+    't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
+  );
+  assert.equal(outs[0]!.value, 193200000);
+  assert.equal(utxolib.address.fromOutputScript(outs[1]!.script, network), payer.fluxAddress);
+  assert.equal(outs[2]!.value, 0);
+  assert.equal(
+    Buffer.from(utxolib.script.nullData.output.decode(outs[2]!.script)).toString('utf8'),
+    hash,
+  );
+});
+
+test('a payment refuses a message that is not a message hash', () => {
   assert.throws(
     () =>
       buildPayment({
-        wif: payer.wif,
-        to: 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
-        amountSat: 1,
-        message: 'x'.repeat(81),
+        wif: generateIdentity().wif,
+        chain: Chain.MAIN,
+        amountSat: 1e8,
+        message: 'x'.repeat(64),
         utxos: [utxo(3e8)],
-        height: 1,
+        height: 2925000,
       }),
-    /80 bytes/,
+    /hash must be 64 lowercase hex characters/,
   );
 });

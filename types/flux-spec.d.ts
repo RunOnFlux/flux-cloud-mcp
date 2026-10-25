@@ -15,6 +15,17 @@ declare module '@runonflux/flux-spec' {
 
   export const ValidationPurpose: { readonly REGISTRATION: string };
 
+  /** The address a deployment pays at a height. */
+  export function appPaymentAddress(chain: Chain, height: number): string;
+  /** A payment's outputs in the order a node reads them: the hash's OP_RETURN last. */
+  export function appPaymentOutputs(params: {
+    chain: Chain;
+    height: number;
+    hash: string;
+    valueSat: number;
+    change?: { address: string; valueSat: number } | null;
+  }): Array<{ address: string; valueSat: number } | { opReturn: string }>;
+
   export interface ValidationEntry {
     path: Array<string | number>;
     code: string;

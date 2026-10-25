@@ -10,10 +10,11 @@ import {
   privateDecrypt,
   randomBytes,
 } from 'node:crypto';
+import utxolib from '@runonflux/utxo-lib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { loadConfig, type Config } from '../src/config.js';
-import { plan } from '../src/deploy.js';
+import { execute, plan } from '../src/deploy.js';
 import { generateIdentity } from '../src/keys.js';
 import { createServer } from '../src/server.js';
 import {
@@ -26,6 +27,7 @@ import {
 } from '../src/spec.js';
 
 const HEIGHT = 2900000;
+const MESSAGE_HASH = 'd'.repeat(64);
 const START = { chain: MAINNET, height: HEIGHT };
 /** One day of 30-second blocks after HEIGHT. */
 const TIP = { height: HEIGHT + 2880, time: 1790000000 };
@@ -40,10 +42,12 @@ async function fakeNode(
   privateContent?: object,
   owned: PublishedAppSpec[] = [],
   reformat: (spec: AppSpec) => AppSpec = (spec) => spec,
+  deploymentAddress = 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
 ) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
   const verified: AppSpec[] = [];
+  const broadcast: string[] = [];
   const unwrap = (wrapped: Buffer) =>
     Buffer.from(
       privateDecrypt(
@@ -84,7 +88,16 @@ async function fakeNode(
       res.end(JSON.stringify({ status, data }));
     };
     const body = await read(req);
-    if (url.startsWith('/api/addr/')) return res.end('[]');
+    if (url.startsWith('/api/addr/')) {
+      return res.end(
+        JSON.stringify([{ txid: 'b'.repeat(64), vout: 0, satoshis: 50e8, confirmations: 10 }]),
+      );
+    }
+    if (url === '/api/tx/send') {
+      broadcast.push((body as unknown as { rawtx: string }).rawtx);
+      return res.end(JSON.stringify({ txid: 'e'.repeat(64) }));
+    }
+    if (url === '/apps/appregister') return reply(MESSAGE_HASH);
     if (url === '/daemon/getinfo') return reply({ blocks: HEIGHT });
     if (url === '/daemon/getblockchaininfo') return reply({ bestblockhash: 'tip' });
     if (url === '/daemon/getblockheader/tip') return reply({ height: TIP.height, time: TIP.time });
@@ -93,7 +106,7 @@ async function fakeNode(
     if (url === '/apps/getpublickey') return reply(pem);
     if (url === '/apps/deploymentinformation') {
       return reply({
-        address: 't1Kwt1fUESw2WSv3BquErn4jyMDaU5bWa4R',
+        address: deploymentAddress,
         price: [
           {
             height: -1,
@@ -126,7 +139,7 @@ async function fakeNode(
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { base, verified, open, close: () => new Promise((r) => server.close(r)) };
+  return { base, verified, broadcast, open, close: () => new Promise((r) => server.close(r)) };
 }
 
 function configFor(base: string): Config {
@@ -187,6 +200,44 @@ test('a private deployment submits the spec sealed to the node key, never its co
     assert.deepEqual(prepared.spec, submitted);
     assert.deepEqual(prepared.toSign, submitted);
     assert.deepEqual(prepared.cleartext.compose, cleartext.compose);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a node that names another payment address is refused before anything is paid', async () => {
+  const node = await fakeNode(
+    null,
+    undefined,
+    [],
+    undefined,
+    't1Kwt1fUESw2WSv3BquErn4jyMDaU5bWa4R',
+  );
+  try {
+    await assert.rejects(
+      plan(configFor(node.base), app()),
+      /payment to t1Kwt1fUESw2WSv3BquErn4jyMDaU5bWa4R, but app payments at height 2900000 go to t3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX/,
+    );
+  } finally {
+    await node.close();
+  }
+});
+
+test('a deployment pays the network address with the message hash last', async () => {
+  const node = await fakeNode(null);
+  try {
+    const result = await execute(configFor(node.base), await plan(configFor(node.base), app()));
+    assert.equal(result.deploymentAddress, 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX');
+    const network = utxolib.networks.flux;
+    const outs = utxolib.Transaction.fromHex(node.broadcast[0]!, network).outs;
+    assert.equal(
+      utxolib.address.fromOutputScript(outs[0]!.script, network),
+      't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
+    );
+    assert.equal(
+      Buffer.from(utxolib.script.nullData.output.decode(outs.at(-1)!.script)).toString('utf8'),
+      MESSAGE_HASH,
+    );
   } finally {
     await node.close();
   }

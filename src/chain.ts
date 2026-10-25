@@ -2,14 +2,15 @@
  * Flux blockchain access over the public Insight explorer API, plus
  * construction of the deployment payment.
  *
- * A registration payment is an ordinary transparent transaction with two
- * outputs that matter: `amount` FLUX to the network deployment address, and an
- * OP_RETURN carrying the 64-character message hash. Nodes index exactly that
- * pair; nothing else about the payer is consulted, which is why the payment
- * key and the owner Flux ID are independent.
+ * A registration payment is an ordinary transparent transaction whose outputs
+ * flux-spec lays out (`appPaymentOutputs`): the amount to the network's payment
+ * address, change, and the message hash's OP_RETURN last. Nothing else about
+ * the payer is consulted, which is why the payment key and the owner Flux ID
+ * are independent.
  */
 
 import utxolib from '@runonflux/utxo-lib';
+import { appPaymentOutputs, type Chain } from '@runonflux/flux-spec';
 
 const NETWORK = utxolib.networks.flux;
 const TX_VERSION = 4; // sapling
@@ -170,7 +171,7 @@ export function selectInputs(
 
 export interface PaymentParams {
   wif: string;
-  to: string;
+  chain: Chain;
   amountSat: number;
   message: string;
   utxos: Utxo[];
@@ -190,7 +191,7 @@ export interface SignedPayment {
 /** Build and sign the deployment payment. */
 export function buildPayment({
   wif,
-  to,
+  chain,
   amountSat,
   message,
   utxos,
@@ -200,7 +201,6 @@ export function buildPayment({
   const keyPair = utxolib.ECPair.fromWIF(wif, NETWORK);
   const changeAddress = keyPair.getAddress();
   const opReturnBytes = Buffer.byteLength(message, 'utf8');
-  if (opReturnBytes > 80) throw new Error('OP_RETURN payload exceeds 80 bytes');
 
   const { inputs, fee, change } = selectInputs(utxos, amountSat, opReturnBytes);
   if (fee > maxFeeSat)
@@ -212,9 +212,23 @@ export function buildPayment({
   builder.setExpiryHeight(height + TX_EXPIRY_DELTA);
 
   inputs.forEach((utxo) => builder.addInput(utxo.txid, utxo.vout));
-  builder.addOutput(to, amountSat);
-  if (change >= DUST_LIMIT) builder.addOutput(changeAddress, change);
-  builder.addOutput(utxolib.script.nullData.output.encode(Buffer.from(message, 'utf8')), 0);
+  const outputs = appPaymentOutputs({
+    chain,
+    height,
+    hash: message,
+    valueSat: amountSat,
+    change: change >= DUST_LIMIT ? { address: changeAddress, valueSat: change } : null,
+  });
+  for (const output of outputs) {
+    if ('opReturn' in output) {
+      builder.addOutput(
+        utxolib.script.nullData.output.encode(Buffer.from(output.opReturn, 'utf8')),
+        0,
+      );
+    } else {
+      builder.addOutput(output.address, output.valueSat);
+    }
+  }
 
   inputs.forEach((utxo, index) => {
     builder.sign(index, keyPair, undefined, utxolib.Transaction.SIGHASH_ALL, utxo.satoshis);

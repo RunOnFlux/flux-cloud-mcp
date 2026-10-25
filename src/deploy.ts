@@ -26,7 +26,7 @@ import {
   type DeploymentInformation,
   type Quote,
 } from './pricing.js';
-import { ValidationPurpose } from '@runonflux/flux-spec';
+import { appPaymentAddress, type Chain, ValidationPurpose } from '@runonflux/flux-spec';
 import {
   REGISTER_TYPE,
   UPDATE_TYPE,
@@ -82,6 +82,23 @@ export async function publishedSpec(
     return payload.status === 'success' && payload.data?.name === name ? payload.data : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Refuses a node whose deployment address is not the network's app payment
+ * address at the height: it disagrees with flux-spec about where payments go.
+ */
+function assertPaymentAddress(
+  deployment: DeploymentInformation,
+  chain: Chain,
+  height: number,
+): void {
+  const expected = appPaymentAddress(chain, height);
+  if (deployment.address !== expected) {
+    throw new Error(
+      `The node asked for payment to ${deployment.address}, but app payments at height ${height} go to ${expected}; nothing was paid.`,
+    );
   }
 }
 
@@ -260,6 +277,7 @@ export async function plan(
     explorer(config).balance(wallet.payer.fluxAddress),
   ]);
 
+  assertPaymentAddress(deployment, config.chain, height);
   const minimum = consensusMinimumFlux(candidate, {
     chain: config.chain,
     chainRates: deployment.price,
@@ -343,9 +361,6 @@ export async function execute(
     lb.get<DeploymentInformation>('/apps/deploymentinformation', { timeoutMs: 30000 }),
     lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 }),
   ]);
-  if (freshDeployment.address !== prepared.deployment.address) {
-    throw new Error('Deployment address changed between quote and payment; nothing was paid.');
-  }
   const minimum = consensusMinimumFlux(prepared.spec, {
     chain: config.chain,
     chainRates: freshDeployment.price,
@@ -358,7 +373,7 @@ export async function execute(
   const utxos = selectSpendable(await chain.utxos(wallet.payer.fluxAddress));
   const payment = buildPayment({
     wif: wallet.payer.wif,
-    to: freshDeployment.address,
+    chain: config.chain,
     amountSat,
     message: hash,
     utxos,
@@ -376,7 +391,7 @@ export async function execute(
     paidFlux: payFlux,
     paidUsd: prepared.quote.usd,
     feeFlux: toFlux(payment.fee),
-    deploymentAddress: freshDeployment.address,
+    deploymentAddress: appPaymentAddress(config.chain, info.blocks),
   };
 }
 
