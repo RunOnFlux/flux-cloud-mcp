@@ -212,34 +212,20 @@ function describeEntry(entry: { path: Array<string | number>; message: string })
 }
 
 /**
- * Everything the network would refuse in this specification as a registration,
- * judged by flux-spec as a node judges it, plus two checks the network does not
- * make but that stop an app installing: an image with no tag, and one host port
- * used by two components.
+ * What the network would refuse in this specification as a registration,
+ * judged by flux-spec as a node judges it.
  */
 export function validateSpecification(spec: AppSpec, chain: Chain = MAINNET): string[] {
-  const errors: string[] = [];
   try {
     versionClass(spec.version).fromSubmission(spec, {
       purpose: ValidationPurpose.REGISTRATION,
       chain,
     });
+    return [];
   } catch (error) {
     if (!ValidationError.isValidationError(error)) throw error;
-    errors.push(...error.errors.map(describeEntry));
+    return error.errors.map(describeEntry);
   }
-  const seenPorts = new Set<number>();
-  spec.compose.forEach((c, i) => {
-    const at = `component[${i}] ${c.name || ''}`.trim();
-    if (c.repotag && !/:[^/]+$/.test(c.repotag) && !c.repotag.includes('@')) {
-      errors.push(`${at}: repotag must include an explicit tag, e.g. nginx:1.27`);
-    }
-    c.ports.forEach((p) => {
-      if (seenPorts.has(p)) errors.push(`${at}: port ${p} is used twice in this app`);
-      seenPorts.add(p);
-    });
-  });
-  return errors;
 }
 
 /**

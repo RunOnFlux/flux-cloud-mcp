@@ -45,7 +45,7 @@ for every public port, load balanced across instances. Custom domains go in the 
   values and correct what they report.
 - Some public ports are billed extra; the spec tools warn when one is used.
 - Persisted paths must be prefixed \`r:\` (replicated) to survive instance moves.
-- Images need an explicit tag and must be public unless \`repoauth\` is set.
+- Give images an explicit tag: without one a node pulls whatever \`latest\` is when it installs. Images must be public unless \`repoauth\` is set.
 - Terms are given in network months; \`flux_get_network_info\` shows how many
   blocks one month is at the current height. Longer terms are discounted.
 - Flux sets only the container's Cmd, never Entrypoint.

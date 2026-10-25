@@ -156,10 +156,16 @@ test('validateSpecification catches the rules FluxOS enforces', () => {
   );
   // A v4-v8 component is held to its precision and floor, not to 0.1-core or 100 MB steps.
   assert.deepEqual(errorsFor(component({ cpu: 0.55, ram: 250 })), []);
-  assert.match(
-    errorsFor({ compose: [{ ...base.compose[0]!, repotag: 'nginx' }] }).join(),
-    /explicit tag/,
-  );
+  // One host port on two components: flux-spec's verdict, reported once.
+  const shared = { ports: [31555], containerPorts: [80], domains: [''] };
+  const duplicate = errorsFor({
+    compose: [
+      { ...base.compose[0]!, ...shared },
+      { ...base.compose[0]!, ...shared, name: 'other' },
+    ],
+  });
+  assert.equal(duplicate.length, 1);
+  assert.match(duplicate[0]!, /Duplicate hostPort 31555 \(also in ok\)$/);
 });
 
 test('durabilityWarnings flags node-local data and enterprise ports', () => {
