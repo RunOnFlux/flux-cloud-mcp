@@ -1,40 +1,52 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_LIFETIME_SECONDS } from '@runonflux/flux-spec';
 import {
-  BLOCKS_PER_MONTH,
+  MAINNET,
   buildSpecification,
+  componentList,
   durabilityWarnings,
+  expireForMonths,
   formatSpecification,
+  registeredSpec,
   signablePayload,
   validateSpecification,
+  versionClass,
+  type PublishedAppSpec,
 } from '../src/spec.js';
 
 const OWNER = '196GJWyLxzAw3MirTT7Bqs2iGpUQio29GH';
+const START = { chain: MAINNET, height: 2900000 };
+const MONTH = expireForMonths(1, START);
 
 test('formatSpecification reproduces the FluxOS key order byte for byte', () => {
-  const spec = formatSpecification({
-    name: 'demo',
-    description: 'd',
-    owner: OWNER,
-    compose: [
-      {
-        name: 'web',
-        description: 'w',
-        repotag: 'nginx:1.27',
-        ports: [31080],
-        domains: [''],
-        environmentParameters: [],
-        commands: [],
-        containerPorts: [80],
-        containerData: 'r:/data',
-        cpu: 0.5,
-        ram: 500,
-        hdd: 5,
-      },
-    ],
-    instances: 3,
-    expire: BLOCKS_PER_MONTH,
-  });
+  const spec = formatSpecification(
+    {
+      name: 'demo',
+      description: 'd',
+      owner: OWNER,
+      compose: [
+        {
+          name: 'web',
+          description: 'w',
+          repotag: 'nginx:1.27',
+          ports: [31080],
+          domains: [''],
+          environmentParameters: [],
+          commands: [],
+          containerPorts: [80],
+          containerData: 'r:/data',
+          cpu: 0.5,
+          ram: 500,
+          hdd: 5,
+        },
+      ],
+      instances: 3,
+      expire: MONTH,
+    },
+    START,
+  );
   assert.deepEqual(Object.keys(spec), [
     'version',
     'name',
@@ -74,22 +86,25 @@ test('formatSpecification reproduces the FluxOS key order byte for byte', () => 
 });
 
 test('buildSpecification fills in ports, names and replication from simple inputs', () => {
-  const spec = buildSpecification({
-    name: 'myshop',
-    owner: OWNER,
-    components: [
-      { image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5, ports: [{ containerPort: 80 }] },
-      {
-        image: 'postgres:16',
-        cpu: 1,
-        ram: 1000,
-        hdd: 20,
-        dataPath: '/var/lib/postgresql/data',
-        env: { POSTGRES_PASSWORD: 'x' },
-      },
-    ],
-    months: 3,
-  });
+  const spec = buildSpecification(
+    {
+      name: 'myshop',
+      owner: OWNER,
+      components: [
+        { image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5, ports: [{ containerPort: 80 }] },
+        {
+          image: 'postgres:16',
+          cpu: 1,
+          ram: 1000,
+          hdd: 20,
+          dataPath: '/var/lib/postgresql/data',
+          env: { POSTGRES_PASSWORD: 'x' },
+        },
+      ],
+      months: 3,
+    },
+    START,
+  );
   assert.equal(spec.compose.length, 2);
   assert.equal(spec.compose[0]!.name, 'myshop1');
   assert.equal(spec.compose[1]!.name, 'myshop2');
@@ -99,26 +114,32 @@ test('buildSpecification fills in ports, names and replication from simple input
   assert.deepEqual(spec.compose[0]!.domains, ['']);
   assert.equal(spec.compose[1]!.containerData, 'r:/var/lib/postgresql/data');
   assert.deepEqual(spec.compose[1]!.environmentParameters, ['POSTGRES_PASSWORD=x']);
-  assert.equal(spec.expire, 3 * BLOCKS_PER_MONTH);
+  assert.equal(spec.expire, 3 * MONTH);
   assert.equal(spec.instances, 3);
   assert.deepEqual(validateSpecification(spec), []);
   // deterministic: the same name always maps to the same ports
   assert.equal(
-    buildSpecification({
-      name: 'myshop',
-      owner: OWNER,
-      components: [{ image: 'a:1', cpu: 0.1, ram: 100, hdd: 1, ports: [{ containerPort: 1 }] }],
-    }).compose[0]!.ports[0],
+    buildSpecification(
+      {
+        name: 'myshop',
+        owner: OWNER,
+        components: [{ image: 'a:1', cpu: 0.1, ram: 100, hdd: 1, ports: [{ containerPort: 1 }] }],
+      },
+      START,
+    ).compose[0]!.ports[0],
     port,
   );
 });
 
 test('validateSpecification catches the rules FluxOS enforces', () => {
-  const base = buildSpecification({
-    name: 'ok',
-    owner: OWNER,
-    components: [{ image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5 }],
-  });
+  const base = buildSpecification(
+    {
+      name: 'ok',
+      owner: OWNER,
+      components: [{ image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5 }],
+    },
+    START,
+  );
   const errorsFor = (patch: Partial<typeof base>) => validateSpecification({ ...base, ...patch });
   assert.match(errorsFor({ name: 'fluxthing' }).join(), /^name: .*must not start with "flux"/);
   assert.match(errorsFor({ name: '-bad' }).join(), /^name: .*internal hyphens/);
@@ -142,68 +163,88 @@ test('validateSpecification catches the rules FluxOS enforces', () => {
 });
 
 test('durabilityWarnings flags node-local data and enterprise ports', () => {
-  const spec = buildSpecification({
-    name: 'w',
-    owner: OWNER,
-    components: [
-      {
-        image: 'a:1',
-        cpu: 0.1,
-        ram: 100,
-        hdd: 1,
-        replicateData: false,
-        ports: [{ containerPort: 80, port: 8080 }],
-      },
-    ],
-  });
+  const spec = buildSpecification(
+    {
+      name: 'w',
+      owner: OWNER,
+      components: [
+        {
+          image: 'a:1',
+          cpu: 0.1,
+          ram: 100,
+          hdd: 1,
+          replicateData: false,
+          ports: [{ containerPort: 80, port: 8080 }],
+        },
+      ],
+    },
+    START,
+  );
   const warnings = durabilityWarnings(spec).join('\n');
   assert.match(warnings, /node-local/);
   assert.match(warnings, /enterprise port/);
 });
 
-test('legacy published specs are normalized to v8 shape', async () => {
-  const { componentsOf, expireOf, normalizePublished } = await import('../src/spec.js');
-  const legacy = {
+test('a published legacy spec is read through its registration: one component, the default term', () => {
+  const legacy: PublishedAppSpec = {
     version: 3,
     name: 'Old',
     description: 'legacy',
     owner: OWNER,
     repotag: 'x/y:1',
-    ports: [31001],
-    containerPorts: [80],
-    domains: [''],
-    environmentParameters: [],
+    port: 31001,
+    containerPort: 80,
+    enviromentParameters: [],
     commands: [],
     containerData: '/data',
     cpu: 0.5,
     ram: 500,
     hdd: 5,
     instances: 3,
-    contacts: [],
-    geolocation: [],
-    nodes: [],
-    staticip: false,
-    enterprise: '',
     hash: 'h',
     height: 100,
   };
-  assert.equal(componentsOf(legacy).length, 1);
-  assert.equal(componentsOf(legacy)[0]!.repotag, 'x/y:1');
-  // No expire: the default lifetime at the height it registered, 22,000 blocks of 2 minutes before PoN.
-  assert.equal(expireOf(legacy), 22000);
-  const normalized = normalizePublished(legacy);
-  assert.equal(normalized.version, 3);
-  assert.equal(normalized.compose[0]!.name, 'Old');
-  assert.equal(normalized.expire, 22000);
+  const registered = registeredSpec(legacy, MAINNET);
+  const components = componentList(registered.spec);
+  assert.equal(components.length, 1);
+  assert.equal(components[0]!.image, 'x/y:1');
+  assert.equal(components[0]!.containerIdentifier('Old'), 'Old');
+  // No term field: the default lifetime from the height it registered.
+  assert.equal(registered.termSeconds(), DEFAULT_LIFETIME_SECONDS);
+});
+
+test("a stored record's _id is not part of the registration", () => {
+  const sealed = JSON.parse(
+    readFileSync(new URL('./fixtures/sealed-v9-spec.json', import.meta.url), 'utf8'),
+  ) as PublishedAppSpec;
+  const stored = { ...sealed, hash: 'h'.repeat(64), height: 3000000, registeredAt: 1790000000 };
+  const registered = registeredSpec({ ...stored, _id: '65f0c0ffee' }, MAINNET);
+  assert.equal(registered.isEncrypted, true);
+  assert.equal(registered.hash, 'h'.repeat(64));
+});
+
+test('a version no loaded package handles is refused, never read as another', () => {
+  assert.throws(() => versionClass(99), /no class for spec version 99/);
+  assert.throws(
+    () =>
+      validateSpecification({
+        ...formatSpecification({ name: 'x', owner: OWNER }, START),
+        version: 99,
+      }),
+    /no class for spec version 99/,
+  );
 });
 
 test('formatSpecification fills a missing component name and description', () => {
-  const spec = formatSpecification({
-    name: 'bare',
-    description: 'd',
-    owner: OWNER,
-    compose: [{ repotag: 'nginx:1.27', containerData: 'r:/data', cpu: 0.5, ram: 500, hdd: 5 }],
-  });
+  const spec = formatSpecification(
+    {
+      name: 'bare',
+      description: 'd',
+      owner: OWNER,
+      compose: [{ repotag: 'nginx:1.27', containerData: 'r:/data', cpu: 0.5, ram: 500, hdd: 5 }],
+    },
+    START,
+  );
   assert.equal(spec.compose[0]!.name, 'bare');
   assert.equal(spec.compose[0]!.description, 'bare component of bare');
   assert.deepEqual(validateSpecification(spec), []);
@@ -214,13 +255,16 @@ test('a node formatting that is not the canonical form of the submitted spec is 
   const { loadConfig } = await import('../src/config.js');
   const { canonicalSpec } = await import('../src/spec.js');
   const config = loadConfig({});
-  const submitted = buildSpecification({
-    name: 'signed',
-    owner: OWNER,
-    components: [
-      { image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5, ports: [{ containerPort: 80 }] },
-    ],
-  });
+  const submitted = buildSpecification(
+    {
+      name: 'signed',
+      owner: OWNER,
+      components: [
+        { image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5, ports: [{ containerPort: 80 }] },
+      ],
+    },
+    START,
+  );
   assert.doesNotThrow(() =>
     assertSignsWhatWasSubmitted(submitted, canonicalSpec(submitted), config),
   );
@@ -234,14 +278,7 @@ test('a node formatting that is not the canonical form of the submitted spec is 
   );
 });
 
-test('banned and premium ports are flux-spec v8 rules', async () => {
-  const { isPortBanned, isPortEnterprise } = await import('../src/spec.js');
-  assert.deepEqual([22, 16127, 30050, 27017, 31000].map(isPortBanned), [
-    true,
-    true,
-    true,
-    true,
-    false,
-  ]);
+test('premium ports are flux-spec pricing tiers', async () => {
+  const { isPortEnterprise } = await import('../src/spec.js');
   assert.deepEqual([80, 8080, 6667, 31000].map(isPortEnterprise), [true, true, true, false]);
 });

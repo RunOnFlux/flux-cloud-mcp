@@ -27,15 +27,24 @@ test('local USD estimate matches the network quote', { skip: !live }, async () =
   const rates = await fetchUsdRates(config.statsUrl);
   const context = await pricingContext(api, config.chain);
   for (const c of cases) {
-    const spec = buildSpecification({
-      name: `mcpdiff${Math.random().toString(36).slice(2, 8)}`,
-      owner: OWNER,
-      components: [
-        { image: 'nginx:1.27', cpu: c.cpu, ram: c.ram, hdd: c.hdd, ports: [{ containerPort: 80 }] },
-      ],
-      instances: c.instances,
-      months: c.months,
-    });
+    const spec = buildSpecification(
+      {
+        name: `mcpdiff${Math.random().toString(36).slice(2, 8)}`,
+        owner: OWNER,
+        components: [
+          {
+            image: 'nginx:1.27',
+            cpu: c.cpu,
+            ram: c.ram,
+            hdd: c.hdd,
+            ports: [{ containerPort: 80 }],
+          },
+        ],
+        instances: c.instances,
+        months: c.months,
+      },
+      { chain: context.chain, height: context.height },
+    );
     const network = await quoteFromNetwork(api, spec, context);
     const local = estimateUsd(spec, rates, context);
     assert.equal(

@@ -309,6 +309,10 @@
   version "0.0.0"
   uid ""
 
+"@runonflux/flux-spec-crypto@link:../flux-spec/packages/spec-crypto":
+  version "0.0.0"
+  uid ""
+
 "@runonflux/flux-spec-policy@link:../flux-spec/packages/spec-policy":
   version "0.0.0"
   uid ""

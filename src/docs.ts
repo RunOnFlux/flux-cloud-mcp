@@ -27,7 +27,8 @@ server's environment. \`flux_generate_keys\` creates a fresh pair.
 
 An existing app of the same owner is **updated** by the same call: the new
 spec replaces the old, and the network credits the unused part of the old term.
-To stop an app early, update it with a very short term (\`flux_cancel_app\`).
+To stop an app early, \`flux_cancel_app\` sends the update its specification
+names as its cancellation: the shortest term the network sells.
 
 ## Reaching an app
 
@@ -39,14 +40,14 @@ for every public port, load balanced across instances. Custom domains go in the 
 
 ## Rules of thumb
 
-- Names: 1-63 chars, letters/digits/inner hyphens, must not start with "flux"
-  or "zel", unique network-wide.
-- Public ports: pick from 31000-39999 unless you need a specific one; ports
-  0-1023, 8080, 8081, 8443 and 6667 are "enterprise ports" billed extra.
+- Names are unique network-wide. The validating tools report any name, port,
+  resource or term the network refuses, with the field and the reason; propose
+  values and correct what they report.
+- Some public ports are billed extra; the spec tools warn when one is used.
 - Persisted paths must be prefixed \`r:\` (replicated) to survive instance moves.
 - Images need an explicit tag and must be public unless \`repoauth\` is set.
-- One network month is 88000 blocks (about 30.5 days). Terms run 1 block to
-  12 months; 3+ months earn 3 to 12 percent off.
+- Terms are given in network months; \`flux_get_network_info\` shows how many
+  blocks one month is at the current height. Longer terms are discounted.
 - Flux sets only the container's Cmd, never Entrypoint.
 `;
 
@@ -87,19 +88,18 @@ export const SPEC_FORMAT = `# Flux v8 application specification
 
 Field notes:
 
-- \`compose\`: 1-10 components. Each is one container. Components of one app
+- \`compose\`: the components. Each is one container. Components of one app
   share a network and reach each other by component name.
 - \`ports\` / \`containerPorts\` / \`domains\`: parallel arrays, one entry per
   exposed port. \`domains\` entries are "" or a custom domain.
-- \`environmentParameters\`: up to 20 "KEY=value" strings.
-- \`commands\`: up to 20 strings, passed as the container Cmd.
+- \`environmentParameters\`: "KEY=value" strings.
+- \`commands\`: strings passed as the container Cmd.
 - \`containerData\`: the path inside the container that persists. Prefixes:
   \`r:\` replicate across instances (Syncthing), \`g:\` primary/standby
   replication, \`s:\` sync only. Multiple paths: "r:/data|/config".
-- \`cpu\`: 0.1 to 15 in 0.1 steps. \`ram\`: 100 to 59000 MB in 100 MB steps.
-  \`hdd\`: 1 to 820 GB whole numbers.
-- \`instances\`: 1-100 copies, each on a different node.
-- \`expire\`: term in blocks. 88000 = 1 month. Max 1056000 (12 months).
+- \`cpu\`: cores. \`ram\`: MB. \`hdd\`: GB of persistent storage.
+- \`instances\`: copies, each on a different node.
+- \`expire\`: term in blocks. Omit it for one network month from now.
 - \`geolocation\`: rules like "acEU" (allow continent EU), "acNA_US" (allow a
   country), "a!cAS" (deny a continent), "acALL". Empty means anywhere.
 - \`nodes\`: pin to specific node IPs (adds the scope surcharge).
@@ -112,34 +112,17 @@ Field notes:
 export const PRICING = `# Flux Cloud pricing
 
 Prices are set in US dollars and paid in FLUX. This server always quotes the
-Flux Cloud USD price, converted at the live FLUX market rate.
+Flux Cloud USD price, converted at the live FLUX market rate, and paying in
+FLUX earns a discount.
 
-Per month, per instance-third of the app's resource total (an app's resources
-are priced as a single node's share; the per-instance figure is total / 3):
-
-| Resource | USD / month |
-|---|---|
-| 0.1 CPU core | $0.15 |
-| 100 MB RAM | $0.05 |
-| 1 GB SSD | $0.02 |
-| enterprise port (0-1023, 8080, 8081, 8443, 6667) | $2.00 each |
-| node pinning or private (enterprise) app | $4.00 |
-| static IP nodes | $2.00 |
-
-Then: multiplied by the instance count; minimum $0.99 per app per month;
-small apps (under 3 cores, 6 GB RAM, 150 GB and fewer than 4 instances) get
-20 percent off, medium apps 10 percent off; primary/standby ("g:") storage 20
-percent off; terms of 3, 6 and 9+ months get 3, 6 and 12 percent off.
-
-Paying in FLUX earns a 5 percent discount, so
-\`FLUX to pay = USD / market rate x 0.95\`.
+An app is priced from its resources (cpu, ram, storage), its instance count
+and term, and surcharges for some public ports, node pinning, private apps and
+static IP nodes. Small apps and longer terms are discounted, and every app has
+a monthly minimum. \`flux_get_pricing\` returns the live rate card, the
+pay-in-FLUX discount and estimates for reference sizes.
 
 \`flux_quote_app\` returns the authoritative figure from the network; the same
 endpoint prices updates, crediting the unused part of the previous term.
-
-Worked example: one component with 0.5 CPU, 500 MB, 5 GB, 3 instances, 1 month
-= (0.75 + 0.25 + 0.10) / 3 = $0.37 per instance, x3 = $1.11, small-app
-discount = $0.89, floored to $0.99 per month.
 `;
 
 export const GOTCHAS = `# Things that are easy to get wrong on Flux
@@ -157,7 +140,7 @@ export const GOTCHAS = `# Things that are easy to get wrong on Flux
 - **Entrypoint images.** Flux only sets Cmd, so an image whose ENTRYPOINT is a
   binary cannot be given a shell command through \`commands\`.
 - **Ports must be unique per node.** Two apps using the same public port
-  cannot share a node; pick unusual ports in 31000-39999.
+  cannot share a node; pick unusual ports, as \`flux_build_spec\` does.
 - **Non-streamed HTTP through the shared domain times out at 25 s.** Long
   requests must stream or use the direct \`ip:port\`.
 - **Updates cost the difference.** The network credits the unused part of the

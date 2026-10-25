@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSpecification, BLOCKS_PER_MONTH, MAINNET } from '../src/spec.js';
+import { buildSpecification, expireForMonths, MAINNET } from '../src/spec.js';
 import {
   DEFAULT_USD_RATES,
   consensusMinimumFlux,
@@ -11,14 +11,18 @@ import {
 } from '../src/pricing.js';
 
 const OWNER = '196GJWyLxzAw3MirTT7Bqs2iGpUQio29GH';
+const START = { chain: MAINNET, height: 2900000 };
 const app = (cpu: number, ram: number, hdd: number, instances = 3, months = 1) =>
-  buildSpecification({
-    name: 'p',
-    owner: OWNER,
-    components: [{ image: 'a:1', cpu, ram, hdd, ports: [{ containerPort: 80 }] }],
-    instances,
-    months,
-  });
+  buildSpecification(
+    {
+      name: 'p',
+      owner: OWNER,
+      components: [{ image: 'a:1', cpu, ram, hdd, ports: [{ containerPort: 80 }] }],
+      instances,
+      months,
+    },
+    START,
+  );
 
 const context: PricingContext = {
   chain: MAINNET,
@@ -34,7 +38,7 @@ const context: PricingContext = {
       staticip: 0.4,
     },
   ],
-  height: 2900000,
+  height: START.height,
 };
 
 test('the worked example from the pricing guide', () => {
@@ -72,5 +76,10 @@ test('the consensus floor is far below the USD quote and never shown as a price'
   const quote = estimateQuote(spec, DEFAULT_USD_RATES, 0.05, context);
   assert.ok(quote.flux > minimum * 10);
   assert.equal(consensusMinimumFlux({ ...spec, expire: 1 }, context), 0.01);
-  assert.equal(spec.expire, BLOCKS_PER_MONTH);
+  assert.equal(spec.expire, expireForMonths(1, START));
+});
+
+test('a quote counts its months from the term the spec buys', () => {
+  assert.equal(estimateQuote(app(1, 1000, 10, 3, 3), DEFAULT_USD_RATES, 0.05, context).months, 3);
+  assert.equal(estimateQuote(app(1, 1000, 10), DEFAULT_USD_RATES, 0.05, context).months, 1);
 });

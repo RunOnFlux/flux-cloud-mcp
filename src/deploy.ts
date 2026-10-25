@@ -19,25 +19,25 @@ import type { Config } from './config.js';
 import { Explorer, buildPayment, selectSpendable, toFlux, SATOSHIS } from './chain.js';
 import { FluxClient, findHealthyNodes, type HealthyNode } from './fluxapi.js';
 import { currentSession, identityFromWif, signMessage, type Identity } from './keys.js';
-import { encryptEnterprise } from './enterprise.js';
+import { appPublicKey, sealPrivateSpec } from './enterprise.js';
 import {
   consensusMinimumFlux,
   quoteFromNetwork,
   type DeploymentInformation,
   type Quote,
 } from './pricing.js';
+import { ValidationPurpose } from '@runonflux/flux-spec';
 import {
   REGISTER_TYPE,
   UPDATE_TYPE,
   canonicalSpec,
   durabilityWarnings,
-  formatSpecification,
   signablePayload,
   validateSpecification,
-  type AppComponent,
+  versionClass,
   type AppSpec,
+  type ChainTip,
   type PublishedAppSpec,
-  type SpecInput,
 } from './spec.js';
 
 const TEMP_MESSAGE_TTL_MS = 3600 * 1000;
@@ -83,6 +83,18 @@ export async function publishedSpec(
   } catch {
     return null;
   }
+}
+
+/** The chain's best block: one header, so its height and time belong together. */
+export async function chainTip(client: FluxClient): Promise<ChainTip> {
+  const info = await client.get<{ bestblockhash: string }>('/daemon/getblockchaininfo', {
+    timeoutMs: 20000,
+  });
+  const header = await client.get<{ height: number; time: number }>(
+    `/daemon/getblockheader/${info.bestblockhash}`,
+    { timeoutMs: 20000 },
+  );
+  return { height: header.height, time: header.time };
 }
 
 export interface Location {
@@ -139,13 +151,11 @@ function isNodeSideFailure(error: unknown): boolean {
   );
 }
 
-export interface EnterpriseInput {
-  compose: AppComponent[];
-  contacts: string[];
-}
-
 export interface Plan {
   action: 'register' | 'update';
+  /** The cleartext specification. */
+  cleartext: AppSpec;
+  /** What is submitted: the cleartext specification, or it sealed for a private app. */
   spec: AppSpec;
   /** The node's own formatting of the spec: this is what gets signed. */
   formatted: AppSpec;
@@ -164,28 +174,33 @@ export interface Plan {
 
 /**
  * Everything needed to decide whether a deployment can proceed, without
- * signing, spending or broadcasting anything.
+ * signing, spending or broadcasting anything. `spec` is the complete cleartext
+ * specification; with `private`, what is verified, signed and paid for is that
+ * spec sealed to the verifying node's key for this owner and app.
  */
 export async function plan(
   config: Config,
-  input: SpecInput & { name: string },
-  options: { enterprise?: EnterpriseInput | undefined; log?: (m: string) => void } = {},
+  input: AppSpec,
+  options: { private?: boolean | undefined; log?: (m: string) => void } = {},
 ): Promise<Plan> {
   const { log = () => {} } = options;
+  const isPrivate = options.private === true;
   const wallet = walletFromConfig(config);
   const lb = api(config);
 
-  const spec = formatSpecification({ ...input, owner: wallet.owner.zelid });
-  const isEnterprise = Boolean(options.enterprise) || Boolean(spec.enterprise);
-  const errors = validateSpecification(
-    options.enterprise ? { ...spec, compose: options.enterprise.compose } : spec,
-    config.chain,
-  );
+  const spec = { ...input, owner: wallet.owner.zelid };
+  const errors = validateSpecification(spec, config.chain);
   if (errors.length) throw new Error(`Specification is not valid:\n- ${errors.join('\n- ')}`);
+  const cleartext = isPrivate
+    ? versionClass(spec.version).fromSubmission(spec, {
+        purpose: ValidationPurpose.REGISTRATION,
+        chain: config.chain,
+      })
+    : undefined;
 
   const [previous, nodeSources] = await Promise.all([
     publishedSpec(lb, spec.name),
-    selectNodes(config, { arcane: isEnterprise, log }),
+    selectNodes(config, { arcane: isPrivate, log }),
   ]);
   const action = previous ? 'update' : 'register';
   if (previous && previous.owner !== wallet.owner.zelid) {
@@ -210,9 +225,10 @@ export async function plan(
     for (const attempt of await source()) {
       try {
         let toVerify = spec;
-        if (options.enterprise) {
+        if (cleartext) {
           const session = currentSession(wallet.owner.wif);
-          toVerify = await encryptEnterprise(attempt, session, spec, options.enterprise);
+          const key = await appPublicKey(attempt, session, spec.owner, spec.name);
+          toVerify = await sealPrivateSpec(cleartext, key);
         }
         formatted = await attempt.post<AppSpec>(verifyPath, toVerify, { timeoutMs: 120000 });
         candidate = toVerify;
@@ -232,10 +248,10 @@ export async function plan(
       `No node could verify the specification: ${lastError instanceof Error ? lastError.message : String(lastError)}. Try again in a minute.`,
     );
   }
-  if (options.enterprise) log('enterprise components encrypted for the network');
+  if (isPrivate) log('private specification sealed for the network');
   log(`node ${node.baseUrl} validated the specification (${action})`);
 
-  if (!isEnterprise) assertSignsWhatWasSubmitted(candidate, formatted, config);
+  if (!isPrivate) assertSignsWhatWasSubmitted(candidate, formatted, config);
 
   const info = await lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 });
   const height = info.blocks;
@@ -252,9 +268,7 @@ export async function plan(
   });
   const requiredSat = Math.round(quote.flux * SATOSHIS) + FEE_ALLOWANCE_SAT;
 
-  const warnings = durabilityWarnings(
-    options.enterprise ? { ...spec, compose: options.enterprise.compose } : spec,
-  );
+  const warnings = durabilityWarnings(spec);
   if (quote.flux < minimum) {
     warnings.push(
       `The network quoted ${quote.flux} FLUX but consensus needs at least ${minimum} FLUX; the payment will be raised to ${minimum} FLUX.`,
@@ -263,6 +277,7 @@ export async function plan(
 
   return {
     action,
+    cleartext: spec,
     spec: candidate,
     formatted,
     previous,

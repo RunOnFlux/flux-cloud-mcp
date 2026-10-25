@@ -15,9 +15,13 @@
  *               before broadcasting a payment, never shown as a quote.
  */
 
-import type { Chain } from '@runonflux/flux-spec';
-import { FluxAppSpecV8, type LegacySpec } from '@runonflux/flux-spec-backend';
-import { LegacyPricingEngine, legacyDefaultExpire } from '@runonflux/flux-spec-policy';
+import {
+  DEFAULT_LIFETIME_SECONDS,
+  type AppSpec as DomainSpec,
+  type Chain,
+} from '@runonflux/flux-spec';
+import { deserializeSpec } from '@runonflux/flux-spec-backend';
+import { LegacyPricingEngine } from '@runonflux/flux-spec-policy';
 import type { FluxClient } from './fluxapi.js';
 import type { AppSpec } from './spec.js';
 
@@ -96,7 +100,7 @@ export async function quoteFromNetwork(
     spec,
     { timeoutMs: 60000 },
   );
-  const months = monthsOf(spec.expire, context);
+  const months = monthsOf(spec, context);
   const usd = Number(price.usd);
   const flux = Number(price.flux);
   const discount = typeof price.fluxDiscount === 'number' ? price.fluxDiscount : 0;
@@ -163,8 +167,8 @@ export async function pricingContext(api: FluxClient, chain: Chain): Promise<Pri
 }
 
 /** The domain spec flux-spec prices, read permissively so an invalid spec can still be quoted. */
-function priced(spec: AppSpec, chain: Chain): LegacySpec {
-  return FluxAppSpecV8.deserialize(spec, { chain });
+function priced(spec: AppSpec, chain: Chain): DomainSpec {
+  return deserializeSpec(spec, { chain });
 }
 
 function engine(
@@ -175,12 +179,11 @@ function engine(
   return new LegacyPricingEngine({ chainRates: context.chainRates, usdRates: rates, fluxUsdRate });
 }
 
-/** Network months in a term of `expire` blocks at the context's height. */
-export function monthsOf(
-  expire: number,
-  context: Pick<PricingContext, 'chain' | 'height'>,
-): number {
-  return expire / legacyDefaultExpire(context.chain, context.height);
+/** Network months in the term a spec buys when registered at the context's height. */
+export function monthsOf(spec: AppSpec, context: Pick<PricingContext, 'chain' | 'height'>): number {
+  return (
+    priced(spec, context.chain).termSeconds({ height: context.height }) / DEFAULT_LIFETIME_SECONDS
+  );
 }
 
 /** Monthly USD price of a specification with the USD table, as FluxOS prices it. */
@@ -209,7 +212,7 @@ export function estimateQuote(
   const quote = engine(context, rates, fluxUsdRate).quote(priced(spec, context.chain), {
     height: context.height,
   });
-  const months = monthsOf(spec.expire, context);
+  const months = monthsOf(spec, context);
   return {
     usd: quote.usd,
     flux: quote.flux,
