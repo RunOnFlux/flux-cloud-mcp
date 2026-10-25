@@ -12,41 +12,45 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
   DEFAULT_LIFETIME_SECONDS,
+  ValidationError,
   type AppComponent as DomainComponent,
   type AppSpec as DomainSpec,
 } from '@runonflux/flux-spec';
 import { deserializeSpec, type RegisteredSpec } from '@runonflux/flux-spec-backend';
-import type { Config } from './config.js';
-import { toFlux } from './chain.js';
 import {
+  DEFAULT_USD_RATES,
+  FluxClient,
   api,
   appLocations,
   chainTip,
-  execute,
-  explorer,
-  plan,
-  publishedSpec,
-  selectNodes,
-  waitForApp,
-  walletFromConfig,
-} from './deploy.js';
-import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT } from './docs.js';
-import { fetchPrivateSpec } from './enterprise.js';
-import { FluxClient, instanceEndpoint } from './fluxapi.js';
-import { currentSession, generateIdentity, identityFromWif } from './keys.js';
-import {
-  DEFAULT_USD_RATES,
+  currentSession,
   estimateQuote,
   estimateUsd,
+  execute,
+  explorer,
   fetchFluxUsdRate,
+  fetchPrivateSpec,
   fetchUsdRates,
+  generateIdentity,
+  identityFromWif,
+  instanceEndpoint,
+  plan,
   pricingContext,
+  publishedSpec,
   quoteFromNetwork,
-} from './pricing.js';
+  selectNodes,
+  toFlux,
+  waitForApp,
+  type PrivateContent,
+  type PublishedSpec,
+} from '@runonflux/flux-cloud';
+import { ownerSigner, signersFromConfig, type Config } from './config.js';
+import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT } from './docs.js';
 import {
   buildSpecification,
   componentList,
   describeComponent,
+  describeValidationError,
   durabilityWarnings,
   formatSpecification,
   openedSpec,
@@ -55,8 +59,6 @@ import {
   validateSpecification,
   type AppComponent,
   type AppSpec,
-  type PrivateContent,
-  type PublishedAppSpec,
   type TermStart,
 } from './spec.js';
 
@@ -168,8 +170,16 @@ function ok(value: unknown): ToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
 }
 
+/** What an agent is told went wrong. */
+function errorMessage(error: unknown): string {
+  if (ValidationError.isValidationError(error)) {
+    return `Specification is not valid:\n- ${describeValidationError(error).join('\n- ')}`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 function fail(error: unknown): ToolResult {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   return {
     content: [{ type: 'text', text: JSON.stringify({ error: message }, null, 2) }],
     isError: true,
@@ -184,10 +194,10 @@ function ownerOf(config: Config, explicit?: string | undefined): string {
   return identityFromWif(config.ownerWif).zelid;
 }
 
-function requireOwnerWif(config: Config): string {
+function requireOwner(config: Config) {
   if (!config.ownerWif)
     throw new Error('FLUX_ID_PRIVATE_KEY is not configured; this action needs the app owner key.');
-  return config.ownerWif;
+  return ownerSigner(config.ownerWif);
 }
 
 /**
@@ -211,7 +221,7 @@ function summarizeSpec(
 }
 
 /** A specification this server is about to submit, read as flux-spec reads it. */
-function draftSummary(spec: AppSpec, start: TermStart, isPrivate = false) {
+function draftSummary(spec: object, start: TermStart, isPrivate = false) {
   const domain = deserializeSpec(spec, { chain: start.chain });
   return summarizeSpec(domain, domain.termSeconds({ height: start.height }), isPrivate);
 }
@@ -599,7 +609,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
    * key is not the owner's or no node can open it.
    */
   const privateCache = new Map<string, { hash: string; spec: DomainSpec }>();
-  async function privateSpec(config: Config, doc: PublishedAppSpec): Promise<DomainSpec> {
+  async function privateSpec(config: Config, doc: PublishedSpec): Promise<DomainSpec> {
     const cached = privateCache.get(doc.name);
     if (cached && cached.hash === doc.hash) return cached.spec;
     if (!config.ownerWif) {
@@ -613,7 +623,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         `Private app owned by ${doc.owner}; the configured key is ${owner.zelid}, which cannot decrypt it.`,
       );
     }
-    const session = currentSession(config.ownerWif);
+    const session = await currentSession(ownerSigner(config.ownerWif));
     let lastError: unknown;
     for (const source of await selectNodes(config, { arcane: true, count: 3 })) {
       for (const node of await source()) {
@@ -642,7 +652,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
    */
   async function componentsFor(
     config: Config,
-    doc: PublishedAppSpec,
+    doc: PublishedSpec,
     registered: RegisteredSpec,
   ): Promise<{
     components: DomainComponent[];
@@ -1028,10 +1038,11 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           },
           start,
         );
-        const prepared = await plan(config, cleartext, {
+        const prepared = await plan(config, signersFromConfig(config), cleartext, {
           private: Boolean(enterprise),
           log: (m) => log.push(m),
         });
+        const warnings = [...durabilityWarnings(cleartext, config.chain), ...prepared.warnings];
         const summary = {
           action: prepared.action,
           app: draftSummary(prepared.cleartext, start, Boolean(enterprise)),
@@ -1043,7 +1054,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             funded: prepared.funded,
             to: prepared.deployment.address,
           },
-          warnings: prepared.warnings,
+          warnings,
           previous: prepared.previous
             ? { hash: prepared.previous.hash, height: prepared.previous.height }
             : null,
@@ -1057,7 +1068,9 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
               : `Fund ${prepared.payer} with at least ${prepared.requiredFlux} FLUX.`,
           });
         }
-        const result = await execute(config, prepared, (m) => log.push(m));
+        const result = await execute(config, signersFromConfig(config), prepared, (m) =>
+          log.push(m),
+        );
         return ok({
           ...summary,
           executed: true,
@@ -1076,7 +1089,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ error: (error as Error).message, log }, null, 2),
+              text: JSON.stringify({ error: errorMessage(error), log }, null, 2),
             },
           ],
         };
@@ -1228,7 +1241,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const zelid = ownerOf(config, owner);
         const lb = api(config);
         const [apps, tip, allLocations] = await Promise.all([
-          lb.get<PublishedAppSpec[]>(
+          lb.get<PublishedSpec[]>(
             `/apps/globalappsspecifications?owner=${encodeURIComponent(zelid)}`,
             { timeoutMs: 60000 },
           ),
@@ -1294,7 +1307,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     },
     async ({ name, component, lines, nodeIp }, config) => {
       try {
-        const session = currentSession(requireOwnerWif(config));
+        const session = await currentSession(requireOwner(config));
         const { target, container, components } = await resolveContainer(
           config,
           name,
@@ -1328,7 +1341,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     },
     async ({ name, component, nodeIp }, config) => {
       try {
-        const session = currentSession(requireOwnerWif(config));
+        const session = await currentSession(requireOwner(config));
         const { target, container, components } = await resolveContainer(
           config,
           name,
@@ -1371,7 +1384,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     },
     async ({ name, action, scope, nodeIp, hard }, config) => {
       try {
-        const session = currentSession(requireOwnerWif(config));
+        const session = await currentSession(requireOwner(config));
         const target = nodeIp ?? (await appLocations(api(config), name))[0]?.ip;
         if (!target) throw new Error(`${name} has no running instance.`);
         const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
@@ -1414,7 +1427,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           : registered.spec;
         const cancellation = current.cancellation().toCanonical() as unknown as AppSpec;
         const log: string[] = [];
-        const prepared = await plan(config, cancellation, {
+        const prepared = await plan(config, signersFromConfig(config), cancellation, {
           private: registered.isEncrypted,
           log: (m) => log.push(m),
         });
@@ -1425,7 +1438,9 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             funded: prepared.funded,
             next: 'Call again with confirm=true.',
           });
-        const result = await execute(config, prepared, (m) => log.push(m));
+        const result = await execute(config, signersFromConfig(config), prepared, (m) =>
+          log.push(m),
+        );
         return ok({
           executed: true,
           result,
@@ -1480,5 +1495,3 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
 
   return server;
 }
-
-export { walletFromConfig };

@@ -21,6 +21,7 @@ import {
 } from '@runonflux/flux-spec';
 import { RegisteredSpec, deserializeSpec } from '@runonflux/flux-spec-backend';
 import { PORT_TIER, classifyPort } from '@runonflux/flux-spec-policy';
+import type { PrivateContent, PublishedSpec } from '@runonflux/flux-cloud';
 
 export const SPEC_VERSION = 8;
 export const REGISTER_TYPE = 'fluxappregister';
@@ -86,39 +87,21 @@ export interface AppSpec {
 }
 
 /** A specification as a node serves it: any version's fields, and where and when it was accepted. */
-export interface PublishedAppSpec {
-  name: string;
-  owner: string;
-  version: number;
-  instances: number;
-  hash: string;
-  height: number;
-  enterprise?: string;
-  [field: string]: unknown;
-}
 
 /** A published specification as the network registered it. A store's `_id` is not part of the record. */
-export function registeredSpec(doc: PublishedAppSpec, chain: Chain): RegisteredSpec {
+export function registeredSpec(doc: PublishedSpec, chain: Chain): RegisteredSpec {
   const record: Record<string, unknown> = { ...doc };
   delete record._id;
   return RegisteredSpec.deserialize(record, { chain });
 }
 
 /** A private v8 app's sealed payload, as its owner reads it from a node. */
-export interface PrivateContent {
-  compose: AppComponent[];
-  contacts: string[];
-}
 
 /**
  * A private v8 app's cleartext spec: its published metadata with the payload in
  * place of the sealed blob, judged at the height it was registered.
  */
-export function openedSpec(
-  doc: PublishedAppSpec,
-  content: PrivateContent,
-  chain: Chain,
-): DomainSpec {
+export function openedSpec(doc: PublishedSpec, content: PrivateContent, chain: Chain): DomainSpec {
   return versionClass(doc.version).deserialize(
     { ...doc, compose: content.compose, contacts: content.contacts, enterprise: '' },
     { chain, height: doc.height },
@@ -211,6 +194,11 @@ function describeEntry(entry: { path: Array<string | number>; message: string })
   return entry.path.length ? `${entry.path.join('.')}: ${entry.message}` : entry.message;
 }
 
+/** Each problem flux-spec found, as a line an agent reads. */
+export function describeValidationError(error: ValidationError): string[] {
+  return error.errors.map(describeEntry);
+}
+
 /**
  * What the network would refuse in this specification as a registration at
  * `at`'s height, judged by flux-spec as a node judges it.
@@ -225,7 +213,7 @@ export function validateSpecification(spec: AppSpec, at: TermStart): string[] {
     return [];
   } catch (error) {
     if (!ValidationError.isValidationError(error)) throw error;
-    return error.errors.map(describeEntry);
+    return describeValidationError(error);
   }
 }
 

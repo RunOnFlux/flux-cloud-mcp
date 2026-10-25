@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { PublishedSpec } from '@runonflux/flux-cloud';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_LIFETIME_SECONDS } from '@runonflux/flux-spec';
 import {
@@ -13,7 +14,6 @@ import {
   signablePayload,
   validateSpecification,
   versionClass,
-  type PublishedAppSpec,
 } from '../src/spec.js';
 
 const OWNER = '196GJWyLxzAw3MirTT7Bqs2iGpUQio29GH';
@@ -199,7 +199,7 @@ test('durabilityWarnings flags data with no sync mode and enterprise ports', () 
 });
 
 test('a published legacy spec is read through its registration: one component, the default term', () => {
-  const legacy: PublishedAppSpec = {
+  const legacy: PublishedSpec = {
     version: 3,
     name: 'Old',
     description: 'legacy',
@@ -230,7 +230,7 @@ test('a published legacy spec is read through its registration: one component, t
 test("a stored record's _id is not part of the registration", () => {
   const sealed = JSON.parse(
     readFileSync(new URL('./fixtures/sealed-v9-spec.json', import.meta.url), 'utf8'),
-  ) as PublishedAppSpec;
+  ) as PublishedSpec;
   const stored = { ...sealed, hash: 'h'.repeat(64), height: 3000000, registeredAt: 1790000000 };
   const registered = registeredSpec({ ...stored, _id: '65f0c0ffee' }, MAINNET);
   assert.equal(registered.isEncrypted, true);

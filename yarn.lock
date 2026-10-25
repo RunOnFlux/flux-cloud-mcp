@@ -297,6 +297,10 @@
   resolved "https://registry.yarnpkg.com/@noble/secp256k1/-/secp256k1-3.2.0.tgz#66d1f7857a223ef1416f4de988278a39aa57e816"
   integrity sha512-Z3ZAWOTxJ0EuTuZTi7Y69iK7GgrLHh8sgm45lVDhg/b3Nk1TpAiKhick2KkZisHuupeepSkyIydN/J459SdX1w==
 
+"@runonflux/flux-cloud@link:../flux-cloud":
+  version "0.0.0"
+  uid ""
+
 "@runonflux/flux-region-map@^1.0.0":
   version "0.0.0"
   uid ""

@@ -48,12 +48,11 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
+    "@runonflux/flux-cloud": "link:../flux-cloud",
     "@runonflux/flux-spec": "link:../flux-spec/packages/spec",
     "@runonflux/flux-spec-backend": "link:../flux-spec/packages/spec-backend",
     "@runonflux/flux-spec-crypto": "link:../flux-spec/packages/spec-crypto",
     "@runonflux/flux-spec-policy": "link:../flux-spec/packages/spec-policy",
-    "@runonflux/utxo-lib": "1.0.5",
-    "bitcoinjs-message": "2.2.0",
     "zod": "4.6.2"
   },
   "devDependencies": {

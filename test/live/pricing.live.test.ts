@@ -5,8 +5,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../../src/config.js';
-import { FluxClient } from '../../src/fluxapi.js';
-import { estimateUsd, fetchUsdRates, pricingContext, quoteFromNetwork } from '../../src/pricing.js';
+import {
+  FluxClient,
+  estimateUsd,
+  fetchUsdRates,
+  pricingContext,
+  quoteFromNetwork,
+} from '@runonflux/flux-cloud';
 import { buildSpecification } from '../../src/spec.js';
 
 const live = process.env.FLUX_LIVE_TESTS === '1';

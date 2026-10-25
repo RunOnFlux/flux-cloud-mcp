@@ -1,59 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { PublishedSpec } from '@runonflux/flux-cloud';
 import {
   constants,
-  createCipheriv,
   createDecipheriv,
   generateKeyPairSync,
   privateDecrypt,
-  randomBytes,
   type KeyObject,
 } from 'node:crypto';
-import { decryptSessionPayload, sealPrivateSpec, sessionKeyHeader } from '../src/enterprise.js';
-import { consensusMinimumFlux, type PricingContext } from '../src/pricing.js';
+import { sealPrivateSpec } from '@runonflux/flux-cloud';
 import {
   MAINNET,
   buildSpecification,
   componentList,
   describeComponent,
   openedSpec,
-  registeredSpec,
   versionClass,
   type AppSpec,
-  type PublishedAppSpec,
 } from '../src/spec.js';
-import { ValidationPurpose } from '@runonflux/flux-spec';
 
 const OWNER = '196GJWyLxzAw3MirTT7Bqs2iGpUQio29GH';
 const START = { chain: MAINNET, height: 2900000 };
-
-/** What enterpriseHelper.js does on the node with the key we sent. */
-function nodeSideEncrypt(plaintext: string, base64AesKey: string): string {
-  const key = Buffer.from(base64AesKey, 'base64');
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, nonce);
-  const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  return Buffer.concat([nonce, body, cipher.getAuthTag()]).toString('base64');
-}
-
-test('the session key header unwraps on the node to the base64 text of the AES key', () => {
-  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const aesKey = randomBytes(32);
-  const header = sessionKeyHeader(publicKey, aesKey);
-  const unwrapped = privateDecrypt(
-    { key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
-    Buffer.from(header, 'base64'),
-  ).toString('utf8');
-  assert.equal(unwrapped, aesKey.toString('base64'));
-});
-
-test('a node session payload decrypts back to the private spec content', () => {
-  const aesKey = randomBytes(32);
-  const content = JSON.stringify({ contacts: [], compose: [{ name: 'web', repotag: 'x:1' }] });
-  const payload = nodeSideEncrypt(content, aesKey.toString('base64'));
-  assert.equal(decryptSessionPayload(payload, aesKey), content);
-  assert.throws(() => decryptSessionPayload(payload, randomBytes(32)));
-});
 
 /** How FluxOS opens a v8 enterprise blob (FluxOSLegacyCryptoProvider.decrypt). */
 function nodeOpens(
@@ -103,26 +70,10 @@ function nodeKeys() {
   return { pem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), privateKey };
 }
 
-test('a private spec is sealed to the node key, and the node opens its components and contacts', async () => {
-  const { pem, privateKey } = nodeKeys();
-  const doc = cleartextDoc();
-  const cleartext = versionClass(doc.version).fromSubmission(doc, {
-    purpose: ValidationPurpose.REGISTRATION,
-    chain: MAINNET,
-  });
-  const sealed = await sealPrivateSpec(cleartext, pem);
-  assert.deepEqual(sealed.compose, []);
-  assert.deepEqual(sealed.contacts, []);
-  assert.equal(sealed.expire, doc.expire);
-  const opened = nodeOpens(sealed.enterprise, privateKey);
-  assert.deepEqual(opened.compose, doc.compose);
-  assert.deepEqual(opened.contacts, doc.contacts);
-});
-
 test('a private app opened from its published record cancels as a sealed update the node opens', async () => {
   const { pem, privateKey } = nodeKeys();
   const doc = cleartextDoc();
-  const published: PublishedAppSpec = {
+  const published: PublishedSpec = {
     ...doc,
     compose: [],
     contacts: [],
@@ -141,37 +92,6 @@ test('a private app opened from its published record cancels as a sealed update 
   assert.ok(sealed.expire < doc.expire);
   assert.equal(sealed.expire, (cancellation.toCanonical() as unknown as AppSpec).expire);
   assert.deepEqual(nodeOpens(sealed.enterprise, privateKey).compose, doc.compose);
-});
-
-test('a sealed private spec is priced as the network prices it: in the clear, without its resources', async () => {
-  const { pem } = nodeKeys();
-  const doc = cleartextDoc();
-  const cleartext = versionClass(doc.version).fromSubmission(doc, {
-    purpose: ValidationPurpose.REGISTRATION,
-    chain: MAINNET,
-  });
-  const sealed = await sealPrivateSpec(cleartext, pem);
-  const context: PricingContext = {
-    chain: MAINNET,
-    chainRates: [
-      {
-        height: -1,
-        cpu: 0.03,
-        ram: 0.01,
-        hdd: 0.004,
-        minPrice: 0.01,
-        port: 0.4,
-        scope: 0.8,
-        staticip: 0.4,
-      },
-    ],
-    height: START.height,
-  };
-  assert.equal(
-    registeredSpec({ ...sealed, hash: 'h', height: START.height }, MAINNET).isEncrypted,
-    true,
-  );
-  assert.ok(consensusMinimumFlux(sealed, context) > 0);
 });
 
 test('described components carry no secrets', () => {

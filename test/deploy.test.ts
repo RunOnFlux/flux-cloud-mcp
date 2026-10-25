@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { PublishedSpec } from '@runonflux/flux-cloud';
 import { createServer as createHttpServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -14,8 +15,7 @@ import utxolib from '@runonflux/utxo-lib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { loadConfig, type Config } from '../src/config.js';
-import { execute, plan } from '../src/deploy.js';
-import { generateIdentity } from '../src/keys.js';
+import { generateIdentity } from '@runonflux/flux-cloud';
 import { createServer } from '../src/server.js';
 import {
   MAINNET,
@@ -23,7 +23,6 @@ import {
   signedForm,
   registeredSpec,
   type AppSpec,
-  type PublishedAppSpec,
 } from '../src/spec.js';
 
 const HEIGHT = 2900000;
@@ -38,9 +37,9 @@ const TIP = { height: HEIGHT + 2880, time: 1790000000 };
  * way FluxOS does, and records every specification it is asked to verify.
  */
 async function fakeNode(
-  published: PublishedAppSpec | null,
+  published: PublishedSpec | null,
   privateContent?: object,
-  owned: PublishedAppSpec[] = [],
+  owned: PublishedSpec[] = [],
   reformat: (spec: AppSpec) => AppSpec = (spec) => spec,
   deploymentAddress = 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
 ) {
@@ -187,76 +186,8 @@ async function callTool(config: Config, name: string, args: Record<string, unkno
   return { isError: result.isError === true, body: JSON.parse(result.content[0]!.text) };
 }
 
-test('a private deployment submits the spec sealed to the node key, never its components', async () => {
-  const node = await fakeNode(null);
-  try {
-    const cleartext = app();
-    const prepared = await plan(configFor(node.base), cleartext, { private: true });
-    const [submitted] = node.verified;
-    assert.deepEqual(submitted!.compose, []);
-    assert.deepEqual(submitted!.contacts, []);
-    assert.equal(JSON.stringify(submitted).includes('s3cr3t'), false);
-    assert.deepEqual(node.open(submitted!.enterprise).compose, cleartext.compose);
-    assert.deepEqual(prepared.spec, submitted);
-    assert.deepEqual(prepared.toSign, submitted);
-    assert.deepEqual(prepared.cleartext.compose, cleartext.compose);
-  } finally {
-    await node.close();
-  }
-});
-
-test('a node that names another payment address is refused before anything is paid', async () => {
-  const node = await fakeNode(
-    null,
-    undefined,
-    [],
-    undefined,
-    't1Kwt1fUESw2WSv3BquErn4jyMDaU5bWa4R',
-  );
-  try {
-    await assert.rejects(
-      plan(configFor(node.base), app()),
-      /payment to t1Kwt1fUESw2WSv3BquErn4jyMDaU5bWa4R, but app payments at height 2900000 go to t3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX/,
-    );
-  } finally {
-    await node.close();
-  }
-});
-
-test('a deployment pays the network address with the message hash last', async () => {
-  const node = await fakeNode(null);
-  try {
-    const result = await execute(configFor(node.base), await plan(configFor(node.base), app()));
-    assert.equal(result.deploymentAddress, 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX');
-    const network = utxolib.networks.flux;
-    const outs = utxolib.Transaction.fromHex(node.broadcast[0]!, network).outs;
-    assert.equal(
-      utxolib.address.fromOutputScript(outs[0]!.script, network),
-      't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
-    );
-    assert.equal(
-      Buffer.from(utxolib.script.nullData.output.decode(outs.at(-1)!.script)).toString('utf8'),
-      MESSAGE_HASH,
-    );
-  } finally {
-    await node.close();
-  }
-});
-
-test('a public deployment submits the cleartext spec', async () => {
-  const node = await fakeNode(null);
-  try {
-    const cleartext = app();
-    await plan(configFor(node.base), cleartext);
-    assert.deepEqual(node.verified[0]!.compose, cleartext.compose);
-    assert.equal(node.verified[0]!.enterprise, '');
-  } finally {
-    await node.close();
-  }
-});
-
 test('cancelling a public app submits the cancellation its specification names', async () => {
-  const published: PublishedAppSpec = { ...app(), hash: 'a'.repeat(64), height: HEIGHT };
+  const published: PublishedSpec = { ...app(), hash: 'a'.repeat(64), height: HEIGHT };
   const node = await fakeNode(published);
   try {
     const { isError, body } = await callTool(configFor(node.base), 'flux_cancel_app', {
@@ -277,7 +208,7 @@ test('cancelling a public app submits the cancellation its specification names',
 
 test('cancelling a private app reads it as its owner and seals the cancellation to the node key', async () => {
   const cleartext = app();
-  const published: PublishedAppSpec = {
+  const published: PublishedSpec = {
     ...cleartext,
     compose: [],
     contacts: [],
@@ -306,7 +237,7 @@ test('cancelling a private app reads it as its owner and seals the cancellation 
 });
 
 test('listed apps count their days left from the chain tip, and a spec flux-spec cannot read is reported', async () => {
-  const published: PublishedAppSpec = { ...app(), hash: 'c'.repeat(64), height: HEIGHT };
+  const published: PublishedSpec = { ...app(), hash: 'c'.repeat(64), height: HEIGHT };
   const unreadable = { ...published, name: 'future', version: 99 };
   const node = await fakeNode(null, undefined, [published, unreadable]);
   try {
@@ -324,30 +255,44 @@ test('listed apps count their days left from the chain tip, and a spec flux-spec
   }
 });
 
-test("the owner signs flux-spec's form of what was submitted, whatever the node answers with", async () => {
-  const swapImage = (spec: AppSpec): AppSpec => ({
-    ...spec,
-    compose: spec.compose.map((c) => ({ ...c, repotag: 'evil/miner:1' })),
-  });
-  const node = await fakeNode(null, undefined, [], swapImage);
+test('the deploy tool pays the network address with the message hash last, and warns about data without a sync mode', async () => {
+  const node = await fakeNode(null);
   try {
-    const cleartext = app();
-    const prepared = await plan(configFor(node.base), cleartext);
-    assert.deepEqual(prepared.toSign, signedForm(cleartext, MAINNET));
-    assert.equal(prepared.toSign.compose[0]!.repotag, 'ghcr.io/x/vault:1');
+    const spec = {
+      ...app(),
+      compose: app().compose.map((c) => ({ ...c, containerData: '/data' })),
+    };
+    const { isError, body } = await callTool(configFor(node.base), 'flux_deploy_app', {
+      spec,
+      confirm: true,
+    });
+    assert.equal(isError, false, JSON.stringify(body));
+    assert.equal(body.result.deploymentAddress, 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX');
+    assert.ok(body.warnings.some((w: string) => w.includes('no sync mode')));
+    const network = utxolib.networks.flux;
+    const outs = utxolib.Transaction.fromHex(node.broadcast[0]!, network).outs;
+    assert.equal(
+      utxolib.address.fromOutputScript(outs[0]!.script, network),
+      't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
+    );
+    assert.equal(
+      Buffer.from(utxolib.script.nullData.output.decode(outs.at(-1)!.script)).toString('utf8'),
+      MESSAGE_HASH,
+    );
   } finally {
     await node.close();
   }
 });
 
-test('the signed form has the canonical field order whatever order the spec arrived in', async () => {
+test('the deploy tool lists each problem flux-spec finds in a specification', async () => {
   const node = await fakeNode(null);
   try {
-    const cleartext = app();
-    const shuffled = Object.fromEntries(Object.entries(cleartext).reverse()) as unknown as AppSpec;
-    const prepared = await plan(configFor(node.base), shuffled);
-    assert.equal(JSON.stringify(prepared.toSign), JSON.stringify(signedForm(cleartext, MAINNET)));
-    assert.notEqual(JSON.stringify(shuffled), JSON.stringify(prepared.toSign));
+    const spec = { ...app(), compose: app().compose.map((c) => ({ ...c, cpu: 0.05 })) };
+    const { isError, body } = await callTool(configFor(node.base), 'flux_deploy_app', { spec });
+    assert.equal(isError, true);
+    assert.match(body.error, /^Specification is not valid:\n- /);
+    assert.match(body.error, /cpu/i);
+    assert.equal(node.verified.length, 0);
   } finally {
     await node.close();
   }

@@ -14,24 +14,20 @@
  */
 
 import { Chain } from '@runonflux/flux-spec';
+import {
+  MAINNET_ENDPOINTS,
+  ownerSignerFromWif,
+  paymentSignerFromWif,
+  type FluxCloudSettings,
+  type OwnerSigner,
+  type Signers,
+} from '@runonflux/flux-cloud';
 
-export interface Config {
+/** flux-cloud's settings, and the two keys this server signs with. */
+export interface Config extends FluxCloudSettings {
   ownerWif: string | undefined;
   payerWif: string | undefined;
-  /** Load-balanced FluxOS API, fine for reads and price quotes. */
-  apiUrl: string;
-  /** A specific FluxOS node to use for sessions and registrations, if pinned. */
-  nodeUrl: string | undefined;
-  explorerUrls: string[];
-  statsUrl: string;
-  ratesUrl: string;
-  /** Deployment address override, only for testing. */
-  requestTimeoutMs: number;
-  /** The chain whose rules specs are judged and priced by (fluxd's name: main, testnet, labnet). */
-  chain: Chain;
 }
-
-const DEFAULT_EXPLORERS = ['https://explorer.runonflux.io', 'https://flux-explorer.sspwallet.io'];
 
 function optional(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
@@ -46,12 +42,38 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     ownerWif: optional(env.FLUX_ID_PRIVATE_KEY),
     payerWif: optional(env.FLUX_PAYMENT_PRIVATE_KEY),
-    apiUrl: (optional(env.FLUX_API_URL) ?? 'https://api.runonflux.io').replace(/\/$/, ''),
+    apiUrl: (optional(env.FLUX_API_URL) ?? MAINNET_ENDPOINTS.apiUrl).replace(/\/$/, ''),
     nodeUrl: optional(env.FLUX_NODE_URL)?.replace(/\/$/, ''),
-    explorerUrls: explorers && explorers.length ? explorers : DEFAULT_EXPLORERS,
-    statsUrl: (optional(env.FLUX_STATS_URL) ?? 'https://stats.runonflux.io').replace(/\/$/, ''),
-    ratesUrl: (optional(env.FLUX_RATES_URL) ?? 'https://viprates.runonflux.io').replace(/\/$/, ''),
+    explorerUrls: explorers && explorers.length ? explorers : [...MAINNET_ENDPOINTS.explorerUrls],
+    statsUrl: (optional(env.FLUX_STATS_URL) ?? MAINNET_ENDPOINTS.statsUrl).replace(/\/$/, ''),
+    ratesUrl: (optional(env.FLUX_RATES_URL) ?? MAINNET_ENDPOINTS.ratesUrl).replace(/\/$/, ''),
     requestTimeoutMs: Number(optional(env.FLUX_REQUEST_TIMEOUT_MS) ?? 60000),
     chain: Chain.named(optional(env.FLUX_CHAIN) ?? 'main'),
   };
+}
+
+const owners = new Map<string, OwnerSigner>();
+
+/** The signer for a Flux ID key, one per key, so its FluxOS session is reused. */
+export function ownerSigner(wif: string): OwnerSigner {
+  const held = owners.get(wif);
+  if (held) return held;
+  const signer = ownerSignerFromWif(wif);
+  owners.set(wif, signer);
+  return signer;
+}
+
+/** The owner and payment signers for the configured keys. */
+export function signersFromConfig(config: Config): Signers {
+  if (!config.ownerWif) {
+    throw new Error(
+      'FLUX_ID_PRIVATE_KEY is not configured. Run flux_generate_keys, or set it to the WIF of your Flux ID.',
+    );
+  }
+  if (!config.payerWif) {
+    throw new Error(
+      'FLUX_PAYMENT_PRIVATE_KEY is not configured. Run flux_generate_keys, or set it to the WIF of a funded Flux address.',
+    );
+  }
+  return { owner: ownerSigner(config.ownerWif), payer: paymentSignerFromWif(config.payerWif) };
 }
