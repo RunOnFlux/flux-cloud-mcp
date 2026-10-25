@@ -877,7 +877,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       try {
         const start = await termStart(config);
         const spec = buildSpecification({ ...input, owner: ownerOf(config, owner) }, start);
-        const errors = validateSpecification(spec, config.chain);
+        const errors = validateSpecification(spec, start);
         return ok({
           spec,
           valid: errors.length === 0,
@@ -911,7 +911,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           { ...spec, owner: ownerOf(config, spec.owner) },
           start,
         );
-        const errors = validateSpecification(formatted, config.chain);
+        const errors = validateSpecification(formatted, start);
         const warnings = errors.length ? [] : durabilityWarnings(formatted, config.chain);
         if (errors.length || !network)
           return ok({ valid: errors.length === 0, errors, warnings, spec: formatted });
@@ -962,7 +962,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           { ...spec, owner: ownerOf(config, spec.owner) },
           start,
         );
-        const errors = validateSpecification(formatted, config.chain);
+        const errors = validateSpecification(formatted, start);
         if (errors.length) return ok({ valid: false, errors });
         const [quote, existing] = await Promise.all([
           quoteFromNetwork(api(config), formatted, context),

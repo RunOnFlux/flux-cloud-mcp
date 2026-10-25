@@ -189,12 +189,16 @@ export async function plan(
   const lb = api(config);
 
   const spec = { ...input, owner: wallet.owner.zelid };
-  const errors = validateSpecification(spec, config.chain);
+  const { blocks: height } = await lb.get<{ blocks: number }>('/daemon/getinfo', {
+    timeoutMs: 20000,
+  });
+  const errors = validateSpecification(spec, { chain: config.chain, height });
   if (errors.length) throw new Error(`Specification is not valid:\n- ${errors.join('\n- ')}`);
   const cleartext = isPrivate
     ? versionClass(spec.version).fromSubmission(spec, {
         purpose: ValidationPurpose.REGISTRATION,
         chain: config.chain,
+        height,
       })
     : undefined;
 
@@ -250,8 +254,6 @@ export async function plan(
   if (isPrivate) log('private specification sealed for the network');
   log(`node ${node.baseUrl} validated the specification (${action})`);
 
-  const info = await lb.get<{ blocks: number }>('/daemon/getinfo', { timeoutMs: 20000 });
-  const height = info.blocks;
   const [quote, deployment, balance] = await Promise.all([
     quoteFromNetwork(lb, candidate, { chain: config.chain, height }),
     lb.get<DeploymentInformation>('/apps/deploymentinformation', { timeoutMs: 30000 }),

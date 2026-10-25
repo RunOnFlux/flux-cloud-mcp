@@ -78,7 +78,7 @@ test('formatSpecification reproduces the FluxOS key order byte for byte', () => 
   ]);
   assert.equal(spec.enterprise, '');
   assert.equal('datacenter' in spec, false);
-  assert.equal(validateSpecification(spec).length, 0);
+  assert.equal(validateSpecification(spec, START).length, 0);
   assert.equal(
     signablePayload(spec, 1700000000000, 'fluxappregister'),
     `fluxappregister1${JSON.stringify(spec)}1700000000000`,
@@ -116,7 +116,7 @@ test('buildSpecification fills in ports, names and replication from simple input
   assert.deepEqual(spec.compose[1]!.environmentParameters, ['POSTGRES_PASSWORD=x']);
   assert.equal(spec.expire, 3 * MONTH);
   assert.equal(spec.instances, 3);
-  assert.deepEqual(validateSpecification(spec), []);
+  assert.deepEqual(validateSpecification(spec, START), []);
   // deterministic: the same name always maps to the same ports
   assert.equal(
     buildSpecification(
@@ -140,16 +140,19 @@ test('validateSpecification catches the rules FluxOS enforces', () => {
     },
     START,
   );
-  const errorsFor = (patch: Partial<typeof base>) => validateSpecification({ ...base, ...patch });
+  const errorsFor = (patch: Partial<typeof base>) =>
+    validateSpecification({ ...base, ...patch }, START);
   assert.match(errorsFor({ name: 'fluxthing' }).join(), /^name: .*must not start with "flux"/);
   assert.match(errorsFor({ name: '-bad' }).join(), /^name: .*internal hyphens/);
   assert.match(errorsFor({ instances: 0 }).join(), /^instances: /);
   assert.match(errorsFor({ expire: 2000000 }).join(), /^expire: /);
+  // Judged at the height the caller gives, which the refusal names.
+  assert.match(errorsFor({ expire: 2000000 }).join(), /may be bought at height 2900000$/);
   assert.match(errorsFor({ owner: 't1abc' }).join(), /^owner: /);
   const component = (patch: object) => ({ compose: [{ ...base.compose[0]!, ...patch }] });
-  assert.match(errorsFor(component({ cpu: 0.05 })).join(), /^compose\.0\.cpu: /);
-  assert.match(errorsFor(component({ ram: 50 })).join(), /^compose\.0\.ram: /);
-  assert.match(errorsFor(component({ hdd: 0 })).join(), /^compose\.0\.hdd: /);
+  assert.match(errorsFor(component({ cpu: 0.05 })).join(), /^compose\.ok\.cpu: /);
+  assert.match(errorsFor(component({ ram: 50 })).join(), /^compose\.ok\.ram: /);
+  assert.match(errorsFor(component({ hdd: 0 })).join(), /^compose\.ok\.hdd: /);
   assert.match(
     errorsFor(component({ ports: [22], containerPorts: [22], domains: [''] })).join(),
     /port 22 is reserved/,
@@ -238,10 +241,13 @@ test('a version no loaded package handles is refused, never read as another', ()
   assert.throws(() => versionClass(99), /no class for spec version 99/);
   assert.throws(
     () =>
-      validateSpecification({
-        ...formatSpecification({ name: 'x', owner: OWNER }, START),
-        version: 99,
-      }),
+      validateSpecification(
+        {
+          ...formatSpecification({ name: 'x', owner: OWNER }, START),
+          version: 99,
+        },
+        START,
+      ),
     /no class for spec version 99/,
   );
 });
@@ -258,7 +264,7 @@ test('formatSpecification fills a missing component name and description', () =>
   );
   assert.equal(spec.compose[0]!.name, 'bare');
   assert.equal(spec.compose[0]!.description, 'bare component of bare');
-  assert.deepEqual(validateSpecification(spec), []);
+  assert.deepEqual(validateSpecification(spec, START), []);
 });
 
 test('premium ports are flux-spec pricing tiers', async () => {

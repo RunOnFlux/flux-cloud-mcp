@@ -212,14 +212,15 @@ function describeEntry(entry: { path: Array<string | number>; message: string })
 }
 
 /**
- * What the network would refuse in this specification as a registration,
- * judged by flux-spec as a node judges it.
+ * What the network would refuse in this specification as a registration at
+ * `at`'s height, judged by flux-spec as a node judges it.
  */
-export function validateSpecification(spec: AppSpec, chain: Chain = MAINNET): string[] {
+export function validateSpecification(spec: AppSpec, at: TermStart): string[] {
   try {
     versionClass(spec.version).fromSubmission(spec, {
       purpose: ValidationPurpose.REGISTRATION,
-      chain,
+      chain: at.chain,
+      height: at.height,
     });
     return [];
   } catch (error) {
