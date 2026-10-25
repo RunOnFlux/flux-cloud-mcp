@@ -1,10 +1,11 @@
 /**
- * Flux v8 application specifications.
+ * Flux application specifications.
  *
  * Every rule the network holds a spec to — validation, the canonical form the
- * owner signs, banned and premium ports, term lengths — is flux-spec's. This
- * module turns a caller's partial input into a complete spec and adds advice
- * the network does not enforce.
+ * owner signs, banned and premium ports, term lengths — is flux-spec's, reached
+ * through the class for a document's own version. This module turns a caller's
+ * partial input into a complete v8 spec, reads published specs of any version
+ * through their registration, and adds advice the network does not enforce.
  */
 
 import {
