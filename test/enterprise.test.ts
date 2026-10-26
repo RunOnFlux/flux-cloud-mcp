@@ -8,7 +8,8 @@ import {
   privateDecrypt,
   type KeyObject,
 } from 'node:crypto';
-import { sealPrivateSpec } from '@runonflux/flux-cloud';
+import { OpenedSpec, ValidationPurpose } from '@runonflux/flux-spec';
+import { EnterpriseSealProvider } from '@runonflux/flux-spec-crypto';
 import {
   MAINNET,
   buildSpecification,
@@ -88,7 +89,13 @@ test('a private app opened from its published record cancels as a sealed update 
     ['ghcr.io/x/y:1'],
   );
   const cancellation = opened.cancellation();
-  const sealed = await sealPrivateSpec(cancellation, pem);
+  // What flux_cancel_app hands flux-cloud's plan, sealed as its message seals it.
+  const sealed = (
+    await OpenedSpec.fromSubmission(cancellation.toCanonical()!, {
+      purpose: ValidationPurpose.REGISTRATION,
+      chain: MAINNET,
+    }).seal(await EnterpriseSealProvider.fromPublicKey(pem))
+  ).serialize() as unknown as AppSpec;
   assert.ok(sealed.expire < doc.expire);
   assert.equal(sealed.expire, (cancellation.toCanonical() as unknown as AppSpec).expire);
   assert.deepEqual(nodeOpens(sealed.enterprise, privateKey).compose, doc.compose);

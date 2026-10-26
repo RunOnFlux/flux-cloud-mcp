@@ -104,10 +104,24 @@ declare module '@runonflux/flux-spec' {
   export class CryptoProvider {
     encrypt(plaintext: Uint8Array, aad?: Uint8Array): Promise<unknown>;
   }
+
+  /** A private app's spec, readable, with no wire form: its routes to bytes are its seals. */
+  export interface OpenedAppSpec extends AppSpec {
+    /** The spec sealed for storage, by its version's sealed class. */
+    seal(cryptoProvider: CryptoProvider): Promise<AppSpec>;
+  }
+
+  export const OpenedSpec: {
+    /** Validate a new private spec under the private rules. */
+    fromSubmission(
+      blob: object,
+      context: { purpose: string; chain: Chain; height?: number },
+    ): OpenedAppSpec;
+  };
 }
 
 declare module '@runonflux/flux-spec-backend' {
-  import type { AppSpec, Chain, CryptoProvider, ResourceTotals } from '@runonflux/flux-spec';
+  import type { AppSpec, Chain, ResourceTotals } from '@runonflux/flux-spec';
 
   /** A spec as the network registered it, with that registration's chain facts. */
   export class RegisteredSpec {
@@ -125,10 +139,6 @@ declare module '@runonflux/flux-spec-backend' {
   }
 
   export function deserializeSpec(doc: object, context: { chain: Chain; height?: number }): AppSpec;
-
-  export const SealedSpecV8: {
-    fromSpec(spec: AppSpec, cryptoProvider: CryptoProvider): Promise<AppSpec>;
-  };
 }
 
 declare module '@runonflux/flux-spec-crypto' {

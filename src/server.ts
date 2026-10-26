@@ -233,11 +233,11 @@ async function termStart(config: Config): Promise<TermStart> {
 }
 
 function describeQuote(q: {
-  usd: number;
+  usd: number | null;
   flux: number;
   fluxDiscountPercent: number | string;
   months: number;
-  usdPerMonth: number;
+  usdPerMonth: number | null;
   fluxUsdRate: number | null;
   source: string;
 }) {
