@@ -104,20 +104,6 @@ declare module '@runonflux/flux-spec' {
   export class CryptoProvider {
     encrypt(plaintext: Uint8Array, aad?: Uint8Array): Promise<unknown>;
   }
-
-  /** A private app's spec, readable, with no wire form: its routes to bytes are its seals. */
-  export interface OpenedAppSpec extends AppSpec {
-    /** The spec sealed for storage, by its version's sealed class. */
-    seal(cryptoProvider: CryptoProvider): Promise<AppSpec>;
-  }
-
-  export const OpenedSpec: {
-    /** Validate a new private spec under the private rules. */
-    fromSubmission(
-      blob: object,
-      context: { purpose: string; chain: Chain; height?: number },
-    ): OpenedAppSpec;
-  };
 }
 
 declare module '@runonflux/flux-spec-backend' {
