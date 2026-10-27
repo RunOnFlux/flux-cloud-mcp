@@ -28,6 +28,39 @@ const HEIGHT = 2900000;
 /** A height the network accepts v9 specs at. */
 const V9_HEIGHT = 3300000;
 
+/** What the fake node serves at GET /v2/apps/prices: launch prices, $0.0653 FLUX and launch modifiers. */
+const IN_FORCE = {
+  pricedAt: { time: 1_800_000_000, height: V9_HEIGHT + 1 },
+  prices: {
+    cpuRate: 142857,
+    memoryRate: 47619,
+    storageRate: 19048,
+    stdPortRate: 0,
+    premPortRate: 1904762,
+    staticIpRate: 1904762,
+    minPrice: 942857,
+    minPriceFluxSats: 1000000,
+    standardPeriodSeconds: 2640000,
+  },
+  fluxUsdPriceE4: 653,
+  modifiers: {
+    fiatMarkupBp: 500,
+    updateDiscountBp: 1000,
+    durationBucket1MinSeconds: 7776000,
+    durationBucket1DiscountBp: 300,
+    durationBucket2MinSeconds: 15552000,
+    durationBucket2DiscountBp: 600,
+    durationBucket3MinSeconds: 31536000,
+    durationBucket3DiscountBp: 1200,
+    instanceTier1Breakpoint: 10,
+    instanceTier1SurchargeBp: 500,
+    instanceTier2Breakpoint: 25,
+    instanceTier2SurchargeBp: 1000,
+    instanceTier3Breakpoint: 50,
+    instanceTier3SurchargeBp: 1500,
+  },
+};
+
 /** A v9 message as the /v2 routes take it. */
 interface V2Message {
   type: string;
@@ -123,7 +156,8 @@ async function fakeNode(
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ ...payload, meta: { requestId: 'r' } }));
     };
-    if (url.startsWith('/v2/')) await openSealed(body as unknown as V2Message);
+    if (url.startsWith('/v2/') && body) await openSealed(body as unknown as V2Message);
+    if (url === '/v2/apps/prices') return v2(200, { data: IN_FORCE });
     if (url === '/v2/apps/verifications') {
       return v2(200, {
         data: { appSpecification: (body as unknown as V2Message).appSpecification },
@@ -521,5 +555,55 @@ test('the network info names the spec version the network takes', async () => {
     } finally {
       await node.close();
     }
+  }
+});
+
+test('under v9 the rate card and reference prices come from the prices in force', async () => {
+  const node = await v9Node();
+  try {
+    const config = { ...configFor(node.base), statsUrl: node.base, ratesUrl: node.base };
+    const { isError, body } = await callTool(config, 'flux_get_pricing', {});
+    assert.equal(isError, false, JSON.stringify(body));
+    assert.equal(body.specVersion, 9);
+    assert.deepEqual(body.ratesMicrodollars, IN_FORCE.prices);
+    assert.deepEqual(body.modifiers, IN_FORCE.modifiers);
+    assert.equal(body.fluxUsdRate, 0.0653);
+    assert.equal(body.examples.length, 4);
+    for (const example of body.examples) {
+      assert.equal(example.source, 'prices-in-force', example.size);
+      assert.ok(example.payFlux > 0, example.size);
+      assert.ok(example.priceUsd > 0, example.size);
+    }
+    const flux = body.examples.map((e: { payFlux: number }) => e.payFlux);
+    assert.deepEqual(
+      [...flux].sort((a, b) => a - b),
+      flux,
+      'bigger sizes cost more',
+    );
+    assert.ok(node.routes.includes('/v2/apps/prices'));
+    assert.equal(node.routes.filter((r) => r === '/apps/calculatefiatandfluxprice').length, 0);
+    assert.equal(node.routes.filter((r) => r === '/apps/getappspecsusdprice').length, 0);
+  } finally {
+    await node.close();
+  }
+});
+
+test("under v8 each reference price is the network's quote", async () => {
+  const node = await fakeNode(null);
+  try {
+    const config = { ...configFor(node.base), statsUrl: node.base, ratesUrl: node.base };
+    const { isError, body } = await callTool(config, 'flux_get_pricing', {});
+    assert.equal(isError, false, JSON.stringify(body));
+    assert.equal(body.specVersion, 8);
+    assert.equal(body.examples.length, 4);
+    for (const example of body.examples) {
+      assert.equal(example.source, 'flux-cloud', example.size);
+      assert.equal(example.priceUsd, 1, example.size);
+    }
+    assert.equal(node.routes.filter((r) => r === '/apps/calculatefiatandfluxprice').length, 4);
+    assert.equal(node.routes.filter((r) => r === '/v2/apps/prices').length, 0);
+    assert.equal(body.ratesSource, 'bundled');
+  } finally {
+    await node.close();
   }
 });

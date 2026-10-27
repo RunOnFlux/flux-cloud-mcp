@@ -125,8 +125,8 @@ FLUX earns a discount.
 An app is priced from its resources (cpu, ram, storage), its instance count
 and term, and surcharges for some public ports, node pinning, private apps and
 static IP nodes. Small apps and longer terms are discounted, and every app has
-a monthly minimum. \`flux_get_pricing\` returns the live rate card, the
-pay-in-FLUX discount and estimates for reference sizes.
+a monthly minimum. \`flux_get_pricing\` returns the rate card in force and
+the network's price for reference sizes.
 
 \`flux_quote_app\` returns the authoritative figure from the network; the same
 endpoint prices updates, crediting the unused part of the previous term.

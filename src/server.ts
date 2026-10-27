@@ -13,6 +13,7 @@ import { z } from 'zod';
 import {
   DEFAULT_LIFETIME_SECONDS,
   ValidationError,
+  ValidationPurpose,
   type AppComponent as DomainComponent,
   type AppSpec as DomainSpec,
 } from '@runonflux/flux-spec';
@@ -25,8 +26,6 @@ import {
   chainTip,
   check,
   currentSession,
-  estimateQuote,
-  estimateUsd,
   execute,
   explorer,
   fetchFluxUsdRate,
@@ -36,8 +35,11 @@ import {
   instanceEndpoint,
   openPublishedSpec,
   plan,
+  pricesInForce,
   pricingContext,
   publishedSpec,
+  quoteFromNetwork,
+  quoteInForce,
   toFlux,
   waitForApp,
   type CheckOwner,
@@ -57,6 +59,7 @@ import {
   submittedSpec,
   v9Active,
   validateSpecification,
+  versionClass,
   type TermStart,
   type V8DocumentInput,
 } from './spec.js';
@@ -843,41 +846,87 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       title: 'Get the Flux Cloud rate card',
       annotations: READS_NETWORK,
       description:
-        'Returns the current USD rate card, the live FLUX/USD rate, the pay-in-FLUX discount and instant USD estimates for ' +
-        'a few reference sizes. Use flux_quote_app for the exact price of a specific app.',
+        "Returns the rate card in force and the network's price for a few reference sizes: under v9 the on-chain rates, " +
+        'FLUX/USD rate and price modifiers, under v8 the USD rate card. Use flux_quote_app for the exact price of a specific app.',
       inputSchema: {},
     },
     async (_args, config) => {
       try {
-        const [rates, fluxUsd, context] = await Promise.all([
-          fetchUsdRates(config.statsUrl),
-          fetchFluxUsdRate(config.ratesUrl).catch(() => null),
-          pricingContext(api(config), config.chain),
-        ]);
-        const owner = '1FluxCloudPricingExample00000000000';
+        const lb = api(config);
+        const context = await pricingContext(lb, config.chain);
         const start = { chain: config.chain, height: context.height };
-        const sample = (cpu: number, ram: number, hdd: number, instances: number) =>
-          buildSpecification(
-            {
-              name: 'example',
-              owner,
-              components: [{ image: 'nginx:1.27', cpu, ram, hdd, ports: [{ containerPort: 80 }] }],
-              instances,
-            },
-            start,
+        // A throwaway Flux ID: the reference specs need a valid owner, and the price does not depend on it.
+        const owner = generateIdentity().zelid;
+        const sizes = [
+          { label: 'tiny: 0.3 cpu, 300 MB, 3 GB, 3 instances', cpu: 0.3, ram: 300, hdd: 3 },
+          { label: 'small: 1 cpu, 1000 MB, 10 GB, 3 instances', cpu: 1, ram: 1000, hdd: 10 },
+          { label: 'medium: 2 cpu, 4000 MB, 40 GB, 3 instances', cpu: 2, ram: 4000, hdd: 40 },
+          { label: 'large: 4 cpu, 8000 MB, 100 GB, 3 instances', cpu: 4, ram: 8000, hdd: 100 },
+        ];
+
+        if (v9Active(start)) {
+          const inForce = await pricesInForce(lb);
+          const examples = await Promise.all(
+            sizes.map(async ({ label, cpu, ram, hdd }) => {
+              const spec = versionClass(9).fromSubmission(
+                {
+                  version: 9,
+                  name: 'example',
+                  description: 'a reference size',
+                  owner,
+                  instances: 3,
+                  ttl: DEFAULT_LIFETIME_SECONDS,
+                  contacts: { email: ['owner@example.com'] },
+                  components: {
+                    web: {
+                      name: 'web',
+                      image: 'nginx:1.27',
+                      cpu,
+                      memory: ram,
+                      rootFsGb: 1,
+                      persistentStorage: { sizeGb: hdd, mounts: {} },
+                      ports: { http: { hostPort: 31000, containerPort: 80 } },
+                    },
+                  },
+                },
+                {
+                  purpose: ValidationPurpose.REGISTRATION,
+                  chain: config.chain,
+                  height: inForce.pricedAt.height,
+                },
+              );
+              return { size: label, ...describeQuote(await quoteInForce(inForce, spec)) };
+            }),
           );
-        const examples = [
-          { label: 'tiny: 0.3 cpu, 300 MB, 3 GB, 3 instances', spec: sample(0.3, 300, 3, 3) },
-          { label: 'small: 1 cpu, 1000 MB, 10 GB, 3 instances', spec: sample(1, 1000, 10, 3) },
-          { label: 'medium: 2 cpu, 4000 MB, 40 GB, 3 instances', spec: sample(2, 4000, 40, 3) },
-          { label: 'large: 4 cpu, 8000 MB, 100 GB, 3 instances', spec: sample(4, 8000, 100, 3) },
-        ].map(({ label, spec }) => ({
-          size: label,
-          ...(fluxUsd
-            ? describeQuote(estimateQuote(spec, rates, fluxUsd, context))
-            : { priceUsd: estimateUsd(spec, rates, context) }),
-        }));
+          return ok({
+            specVersion: 9,
+            pricedAt: inForce.pricedAt,
+            ratesMicrodollars: inForce.prices,
+            fluxUsdRate: inForce.fluxUsdPriceE4 === null ? null : inForce.fluxUsdPriceE4 / 10000,
+            modifiers: inForce.modifiers,
+            examples,
+          });
+        }
+
+        const rates = await fetchUsdRates(config.statsUrl);
+        const examples = await Promise.all(
+          sizes.map(async ({ label, cpu, ram, hdd }) => {
+            const spec = buildSpecification(
+              {
+                name: 'example',
+                owner,
+                components: [
+                  { image: 'nginx:1.27', cpu, ram, hdd, ports: [{ containerPort: 80 }] },
+                ],
+                instances: 3,
+              },
+              start,
+            );
+            return { size: label, ...describeQuote(await quoteFromNetwork(lb, spec, start)) };
+          }),
+        );
         return ok({
+          specVersion: 8,
           currency: 'USD',
           perMonth: {
             per01Cpu: rates.cpu,
@@ -890,7 +939,6 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             globalMultiplier: rates.multiplier,
           },
           payInFluxDiscountPercent: Number((100 - rates.fluxmultiplier * 100).toFixed(2)),
-          fluxUsdRate: fluxUsd,
           blocksPerMonth: config.chain.blocksFor(DEFAULT_LIFETIME_SECONDS, context.height),
           examples,
           ratesSource: rates === DEFAULT_USD_RATES ? 'bundled' : config.statsUrl,
