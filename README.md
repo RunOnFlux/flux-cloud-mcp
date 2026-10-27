@@ -87,8 +87,8 @@ Keys are optional. Without them every read-only tool works, and
 | `flux_get_identity`     | Flux ID, payment address, balance in FLUX and USD                                                                       | no             |
 | `flux_generate_keys`    | New Flux ID + payment key pair with setup instructions                                                                  | no             |
 | `flux_get_pricing`      | USD rate card, FLUX/USD rate, pay-in-FLUX discount, reference-size estimates                                            | no             |
-| `flux_build_spec`       | Simple description (image, ports, cpu/ram/hdd, months) to a full v8 spec                                                | no             |
-| `flux_validate_spec`    | Local rules plus verification on a FluxOS node                                                                          | no             |
+| `flux_build_spec`       | Simple description (image, ports, cpu/ram/hdd, months) to a full v8 spec, until the network accepts v9                  | no             |
+| `flux_validate_spec`    | flux-spec's rules, then verification on a FluxOS node, for a v8 or v9 document                                          | no             |
 | `flux_quote_app`        | USD price and FLUX to pay, for a registration or an update                                                              | no             |
 | `flux_deploy_app`       | Plan (default) or, with `confirm=true`, sign, broadcast and pay                                                         | with `confirm` |
 | `flux_wait_for_app`     | Poll until accepted and instances run; returns URLs                                                                     | no             |
