@@ -16,50 +16,49 @@ import {
   type AppComponent as DomainComponent,
   type AppSpec as DomainSpec,
 } from '@runonflux/flux-spec';
-import { deserializeSpec, type RegisteredSpec } from '@runonflux/flux-spec-backend';
+import type { RegisteredSpec } from '@runonflux/flux-spec-backend';
 import {
   DEFAULT_USD_RATES,
   FluxClient,
   api,
   appLocations,
   chainTip,
+  check,
   currentSession,
   estimateQuote,
   estimateUsd,
   execute,
   explorer,
   fetchFluxUsdRate,
-  fetchPrivateSpec,
   fetchUsdRates,
   generateIdentity,
   identityFromWif,
   instanceEndpoint,
+  openPublishedSpec,
   plan,
   pricingContext,
   publishedSpec,
-  quoteFromNetwork,
-  selectNodes,
   toFlux,
   waitForApp,
-  type PrivateContent,
+  type CheckOwner,
   type PublishedSpec,
+  type SpecDocument,
 } from '@runonflux/flux-cloud';
 import { ownerSigner, signersFromConfig, type Config } from './config.js';
-import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT } from './docs.js';
+import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT_V8, specFormatV9 } from './docs.js';
 import {
   buildSpecification,
+  completeV8,
   componentList,
   describeComponent,
   describeValidationError,
   durabilityWarnings,
-  formatSpecification,
-  openedSpec,
   registeredSpec,
-  signedForm,
+  submittedSpec,
+  v9Active,
   validateSpecification,
-  type AppComponent,
-  type AppSpec,
   type TermStart,
+  type V8DocumentInput,
 } from './spec.js';
 
 export const SERVER_NAME = 'flux-cloud';
@@ -93,7 +92,7 @@ const ComponentSchema = z.object({
   repoauth: z.string().default('').describe('"user:token" for a private registry, else "".'),
 });
 
-const SpecSchema = z.object({
+const V8SpecSchema = z.object({
   version: z.literal(8).default(8),
   name: z.string(),
   description: z.string(),
@@ -117,6 +116,32 @@ const SpecSchema = z.object({
   staticip: z.boolean().default(false),
   enterprise: z.string().default(''),
 });
+
+const V9SpecSchema = z
+  .object({
+    version: z.literal(9),
+    owner: z
+      .string()
+      .optional()
+      .describe('Flux ID. Defaults to the configured FLUX_ID_PRIVATE_KEY identity.'),
+  })
+  .passthrough()
+  .describe(
+    'A v9 document, as flux://guide/spec-format-v9 describes; flux-spec judges every field.',
+  );
+
+const SpecSchema = z
+  .union([V9SpecSchema, V8SpecSchema])
+  .describe(
+    'A v8 document, or a v9 one once the network accepts v9 (flux_get_network_info says which).',
+  );
+
+const PrivateSchema = z
+  .boolean()
+  .default(false)
+  .describe(
+    'A private v9 app, sealed for the network: required for imageAuth, secretEnvironment or telemetry. A private v8 app takes `enterprise` on flux_deploy_app.',
+  );
 
 const SimpleComponentSchema = z.object({
   name: z.string().optional(),
@@ -194,6 +219,28 @@ function ownerOf(config: Config, explicit?: string | undefined): string {
   return identityFromWif(config.ownerWif).zelid;
 }
 
+/**
+ * The owner a check is made for: the configured key when it is the owner's,
+ * else the Flux ID alone, which checks every spec but a private v8 one.
+ */
+function checkOwner(config: Config, explicit?: string | undefined): CheckOwner {
+  const fluxId = ownerOf(config, explicit);
+  return config.ownerWif && identityFromWif(config.ownerWif).zelid === fluxId
+    ? ownerSigner(config.ownerWif)
+    : fluxId;
+}
+
+/** A caller's document: a v9 one as it is, a v8 one with this server's defaults; owned by `owner`. */
+function documentOf(
+  spec: z.infer<typeof SpecSchema>,
+  owner: string,
+  start: TermStart,
+): SpecDocument {
+  return spec.version === 9
+    ? ({ ...spec, owner } as SpecDocument)
+    : completeV8({ ...(spec as V8DocumentInput), owner }, start);
+}
+
 function requireOwner(config: Config) {
   if (!config.ownerWif)
     throw new Error('FLUX_ID_PRIVATE_KEY is not configured; this action needs the app owner key.');
@@ -220,10 +267,9 @@ function summarizeSpec(
   };
 }
 
-/** A specification this server is about to submit, read as flux-spec reads it. */
-function draftSummary(spec: object, start: TermStart, isPrivate = false) {
-  const domain = deserializeSpec(spec, { chain: start.chain });
-  return summarizeSpec(domain, domain.termSeconds({ height: start.height }), isPrivate);
+/** A specification this server is about to submit, as flux-spec built it. */
+function draftSummary(spec: DomainSpec, start: TermStart, isPrivate = false) {
+  return summarizeSpec(spec, spec.termSeconds({ height: start.height }), isPrivate);
 }
 
 /** Where a new term starts: the configured chain at its current height. */
@@ -551,8 +597,14 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     [
       'spec-format',
       'Flux v8 app specification',
-      'Field-by-field reference for the app specification.',
-      SPEC_FORMAT,
+      'Field-by-field reference for the v8 app specification, which flux_build_spec writes.',
+      SPEC_FORMAT_V8,
+    ],
+    [
+      'spec-format-v9',
+      'Flux v9 app specification',
+      "Field-by-field reference for the v9 app specification, generated from flux-spec's schema.",
+      specFormatV9(),
     ],
     [
       'pricing',
@@ -623,25 +675,9 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         `Private app owned by ${doc.owner}; the configured key is ${owner.zelid}, which cannot decrypt it.`,
       );
     }
-    const session = await currentSession(ownerSigner(config.ownerWif));
-    let lastError: unknown;
-    for (const source of await selectNodes(config, { arcane: true, count: 3 })) {
-      for (const node of await source()) {
-        let content: PrivateContent;
-        try {
-          content = await fetchPrivateSpec(node, session, doc.owner, doc.name);
-        } catch (error) {
-          lastError = error;
-          continue;
-        }
-        const spec = openedSpec(doc, content, config.chain);
-        privateCache.set(doc.name, { hash: doc.hash, spec });
-        return spec;
-      }
-    }
-    throw new Error(
-      `Could not decrypt the private spec: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
-    );
+    const spec = await openPublishedSpec(config, ownerSigner(config.ownerWif), doc);
+    privateCache.set(doc.name, { hash: doc.hash, spec });
+    return spec;
   }
 
   /**
@@ -873,8 +909,9 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       title: 'Build a Flux app specification from a simple description',
       annotations: LOCAL_ONLY,
       description:
-        'Turns images, ports, resources and a term into a complete, correctly formatted v8 specification, with public ' +
-        'ports auto-picked and data replication enabled. Returns the spec plus local validation errors and warnings.',
+        'Turns images, ports, resources and a term into a complete v8 specification, with public ports auto-picked and ' +
+        'data replication enabled. Returns the spec plus local validation errors and warnings. Once the network accepts ' +
+        'v9 it refuses: write a v9 document as flux://guide/spec-format-v9 describes.',
       inputSchema: {
         ...SimpleAppSchema.shape,
         owner: z
@@ -886,14 +923,20 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     async ({ owner, ...input }, config) => {
       try {
         const start = await termStart(config);
+        if (v9Active(start)) {
+          throw new Error(
+            `The network accepts v9 specs from height ${start.height}: write a v9 document as flux://guide/spec-format-v9 describes and pass it to flux_validate_spec.`,
+          );
+        }
         const spec = buildSpecification({ ...input, owner: ownerOf(config, owner) }, start);
         const errors = validateSpecification(spec, start);
+        const built = errors.length ? null : submittedSpec(spec, start);
         return ok({
           spec,
           valid: errors.length === 0,
           errors,
-          warnings: errors.length ? [] : durabilityWarnings(spec, config.chain),
-          ...(errors.length ? {} : { summary: draftSummary(spec, start) }),
+          warnings: built ? durabilityWarnings(built) : [],
+          ...(built ? { summary: draftSummary(built, start) } : {}),
         });
       } catch (error) {
         return fail(error);
@@ -911,42 +954,30 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         '(image reachable, architecture, ports, name availability). Returns the spec in the form its owner signs.',
       inputSchema: {
         spec: SpecSchema,
+        private: PrivateSchema,
         network: z.boolean().default(true).describe('Also verify on a FluxOS node.'),
       },
     },
-    async ({ spec, network }, config) => {
+    async ({ spec, private: isPrivate, network }, config) => {
       try {
         const start = await termStart(config);
-        const formatted = formatSpecification(
-          { ...spec, owner: ownerOf(config, spec.owner) },
-          start,
-        );
-        const errors = validateSpecification(formatted, start);
-        const warnings = errors.length ? [] : durabilityWarnings(formatted, config.chain);
-        if (errors.length || !network)
-          return ok({ valid: errors.length === 0, errors, warnings, spec: formatted });
-        const existing = await publishedSpec(api(config), formatted.name);
-        const action = existing ? 'update' : 'register';
-        if (existing && existing.owner !== formatted.owner) {
-          return ok({
-            valid: false,
-            errors: [`name ${formatted.name} is taken by ${existing.owner}`],
-            warnings,
-            spec: formatted,
-          });
-        }
-        const path = existing
-          ? '/apps/verifyappupdatespecifications'
-          : '/apps/verifyappregistrationspecifications';
-        await api(config).post<AppSpec>(path, formatted, { timeoutMs: 120000 });
-        const signed = signedForm(formatted, config.chain);
+        const owner = ownerOf(config, spec.owner);
+        const document = documentOf(spec, owner, start);
+        const errors = validateSpecification(document, start, { private: isPrivate });
+        if (errors.length) return ok({ valid: false, errors, warnings: [], spec: document });
+        const built = submittedSpec(document, start, { private: isPrivate });
+        const warnings = durabilityWarnings(built);
+        if (!network) return ok({ valid: true, errors: [], warnings, spec: document });
+        const checked = await check(config, checkOwner(config, owner), document, {
+          private: isPrivate,
+        });
         return ok({
           valid: true,
-          action,
+          action: checked.action,
           errors: [],
-          warnings,
-          spec: signed,
-          summary: draftSummary(signed, start),
+          warnings: [...warnings, ...checked.warnings],
+          spec: checked.spec.toCanonical(),
+          summary: draftSummary(checked.spec, start, isPrivate),
         });
       } catch (error) {
         return fail(error);
@@ -962,26 +993,22 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       description:
         'Returns the Flux Cloud price for registering the given specification, or for updating it if an app of that name ' +
         'already exists (the unused part of the current term is credited). Price is in USD with the FLUX amount at market rate.',
-      inputSchema: { spec: SpecSchema },
+      inputSchema: { spec: SpecSchema, private: PrivateSchema },
     },
-    async ({ spec }, config) => {
+    async ({ spec, private: isPrivate }, config) => {
       try {
-        const context = await pricingContext(api(config), config.chain);
-        const start = { chain: config.chain, height: context.height };
-        const formatted = formatSpecification(
-          { ...spec, owner: ownerOf(config, spec.owner) },
-          start,
-        );
-        const errors = validateSpecification(formatted, start);
+        const start = await termStart(config);
+        const owner = ownerOf(config, spec.owner);
+        const document = documentOf(spec, owner, start);
+        const errors = validateSpecification(document, start, { private: isPrivate });
         if (errors.length) return ok({ valid: false, errors });
-        const [quote, existing] = await Promise.all([
-          quoteFromNetwork(api(config), formatted, context),
-          publishedSpec(api(config), formatted.name),
-        ]);
+        const checked = await check(config, checkOwner(config, owner), document, {
+          private: isPrivate,
+        });
         return ok({
-          action: existing ? 'update' : 'register',
-          ...describeQuote(quote),
-          app: draftSummary(formatted, start),
+          action: checked.action,
+          ...describeQuote(checked.quote),
+          app: draftSummary(checked.spec, start, isPrivate),
         });
       } catch (error) {
         return fail(error);
@@ -1014,6 +1041,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         'flux_wait_for_app with the returned txid.',
       inputSchema: {
         spec: SpecSchema,
+        private: PrivateSchema,
         enterprise: EnterpriseSchema,
         confirm: z
           .boolean()
@@ -1021,31 +1049,31 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           .describe('Set true to actually sign, broadcast and pay.'),
       },
     },
-    async ({ spec, enterprise, confirm }, config) => {
+    async ({ spec, private: privateV9, enterprise, confirm }, config) => {
       const log: string[] = [];
       try {
         const start = await termStart(config);
-        const cleartext = formatSpecification(
-          {
-            ...spec,
-            owner: ownerOf(config, spec.owner),
-            ...(enterprise
-              ? {
-                  compose: enterprise.compose.map((c) => c as AppComponent),
-                  contacts: enterprise.contacts,
-                }
-              : {}),
-          },
+        if (enterprise && spec.version === 9) {
+          throw new Error(
+            '`enterprise` is a v8 private app; a private v9 app takes private: true.',
+          );
+        }
+        const isPrivate = privateV9 || Boolean(enterprise);
+        const cleartext = documentOf(
+          enterprise
+            ? { ...spec, compose: enterprise.compose, contacts: enterprise.contacts }
+            : spec,
+          ownerOf(config, spec.owner),
           start,
         );
         const prepared = await plan(config, signersFromConfig(config), cleartext, {
-          private: Boolean(enterprise),
+          private: isPrivate,
           log: (m) => log.push(m),
         });
-        const warnings = [...durabilityWarnings(cleartext, config.chain), ...prepared.warnings];
+        const warnings = [...durabilityWarnings(prepared.spec), ...prepared.warnings];
         const summary = {
           action: prepared.action,
-          app: draftSummary(prepared.cleartext, start, Boolean(enterprise)),
+          app: draftSummary(prepared.spec, start, isPrivate),
           price: describeQuote(prepared.quote),
           payment: {
             payer: prepared.payer,
@@ -1075,11 +1103,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           ...summary,
           executed: true,
           result,
-          urls: urlsFor(
-            prepared.cleartext.name,
-            componentList(deserializeSpec(prepared.cleartext, { chain: config.chain })),
-            [],
-          ),
+          urls: urlsFor(prepared.cleartext.name, componentList(prepared.spec), []),
           next: `Call flux_wait_for_app with name "${result.name}" and txid "${result.txid}". Acceptance usually takes 2-10 minutes.`,
           log,
         });
@@ -1425,7 +1449,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const current = registered.isEncrypted
           ? await privateSpec(config, existing)
           : registered.spec;
-        const cancellation = current.cancellation().toCanonical() as unknown as AppSpec;
+        const cancellation = current.cancellation().toCanonical() as unknown as SpecDocument;
         const log: string[] = [];
         const prepared = await plan(config, signersFromConfig(config), cancellation, {
           private: registered.isEncrypted,
@@ -1483,6 +1507,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           },
           blockHeight: info.blocks,
           blocksPerMonth: config.chain.blocksFor(DEFAULT_LIFETIME_SECONDS, info.blocks),
+          specVersion: v9Active({ chain: config.chain, height: info.blocks }) ? 9 : 8,
           fluxUsdRate: rate,
           deploymentAddress: deployment.address,
           api: config.apiUrl,

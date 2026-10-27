@@ -94,16 +94,42 @@ declare module '@runonflux/flux-spec' {
     getVersionClass(version: number): AppSpecClass | undefined;
   };
 
-  export function buildSignaturePayload(
-    type: string,
-    appEventVersion: number,
-    formattedSpec: object,
-    timestamp: number,
-  ): string;
-
   export class CryptoProvider {
     encrypt(plaintext: Uint8Array, aad?: Uint8Array): Promise<unknown>;
   }
+
+  /** A rule that takes effect at a height on each network. */
+  export class Activation {
+    heightOn(chain: Chain): number;
+    isActive(chain: Chain, height: number): boolean;
+  }
+
+  /** The height each network accepts v9 specs from. */
+  export const V9_ACTIVATION: Activation;
+
+  /** A private spec, readable: the only door to the private rules, and no wire form. */
+  export const OpenedSpec: {
+    fromSubmission(
+      blob: object,
+      context: { purpose: string; chain: Chain; height?: number },
+    ): AppSpec;
+  };
+
+  export const FluxAppSpecV9: {
+    /** The JSON Schema a v9 submission is checked against. */
+    readonly submissionSchema: object;
+  };
+
+  /** Host port lists: single ports, and inclusive ranges. */
+  export interface PortList {
+    ranges: number[][];
+    individual: number[];
+  }
+
+  export const SpecConstraintsV9: {
+    readonly bannedPorts: PortList;
+    readonly premiumPorts: PortList;
+  };
 }
 
 declare module '@runonflux/flux-spec-backend' {

@@ -12,20 +12,29 @@ import {
   randomBytes,
 } from 'node:crypto';
 import utxolib from '@runonflux/utxo-lib';
+import { TransportEnvelope, appPaymentAddress, buildTransportAad } from '@runonflux/flux-spec';
+import { TestTransportNode } from '@runonflux/flux-spec-crypto/testing';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { generateIdentity } from '@runonflux/flux-cloud';
 import { createServer } from '../src/server.js';
-import {
-  MAINNET,
-  buildSpecification,
-  signedForm,
-  registeredSpec,
-  type AppSpec,
-} from '../src/spec.js';
+import { MAINNET, buildSpecification, signedForm, registeredSpec } from '../src/spec.js';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AppSpec = Record<string, any>;
 
 const HEIGHT = 2900000;
+/** A height the network accepts v9 specs at. */
+const V9_HEIGHT = 3300000;
+
+/** A v9 message as the /v2 routes take it. */
+interface V2Message {
+  type: string;
+  appSpecification: Record<string, unknown>;
+  contentHash: string;
+  timestamp: number;
+}
 const MESSAGE_HASH = 'd'.repeat(64);
 const START = { chain: MAINNET, height: HEIGHT };
 /** One day of 30-second blocks after HEIGHT. */
@@ -42,7 +51,13 @@ async function fakeNode(
   owned: PublishedSpec[] = [],
   reformat: (spec: AppSpec) => AppSpec = (spec) => spec,
   deploymentAddress = 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
+  /** The chain height the node reports, and the ArcaneOS transport key it offers and opens with. */
+  network: { height?: number; transport?: TestTransportNode } = {},
 ) {
+  const height = network.height ?? HEIGHT;
+  const routes: string[] = [];
+  const sent: string[] = [];
+  const opened: Array<Record<string, unknown>> = [];
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
   const verified: AppSpec[] = [];
@@ -78,7 +93,22 @@ async function fakeNode(
   const read = async (req: IncomingMessage) => {
     let text = '';
     for await (const chunk of req) text += chunk;
+    if (text) sent.push(text);
     return text ? (JSON.parse(text) as AppSpec) : undefined;
+  };
+  /** A sealed v9 message's spec, opened as an ArcaneOS node opens it. */
+  const openSealed = async (message: V2Message) => {
+    const sealed = message.appSpecification as { transportEncrypted?: unknown };
+    if (!network.transport || !sealed.transportEncrypted) return;
+    const plaintext = await network.transport.open({
+      envelope: TransportEnvelope.fromJSON(sealed.transportEncrypted),
+      aad: buildTransportAad({
+        contentHash: message.contentHash,
+        timestamp: message.timestamp,
+        type: message.type,
+      }),
+    });
+    opened.push(JSON.parse(new TextDecoder().decode(plaintext)) as Record<string, unknown>);
   };
   const server = createHttpServer(async (req, res) => {
     const url = req.url ?? '';
@@ -87,6 +117,40 @@ async function fakeNode(
       res.end(JSON.stringify({ status, data }));
     };
     const body = await read(req);
+    routes.push(url);
+    const v2 = (status: number, payload: object) => {
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ...payload, meta: { requestId: 'r' } }));
+    };
+    if (url.startsWith('/v2/')) await openSealed(body as unknown as V2Message);
+    if (url === '/v2/apps/verifications') {
+      return v2(200, {
+        data: { appSpecification: (body as unknown as V2Message).appSpecification },
+      });
+    }
+    if (url === '/v2/apps/quotes') {
+      const message = body as unknown as V2Message;
+      return v2(200, {
+        data: {
+          fee: '123456789',
+          usd: 4.99,
+          fiatMarkupBp: 500,
+          payBy: message.timestamp + 3600000,
+        },
+      });
+    }
+    if (url === '/v2/apps/submissions') return v2(201, { data: { hash: MESSAGE_HASH } });
+    if (url.startsWith('/apps/transportpubkey/') && network.transport) {
+      const { pathname, searchParams } = new URL(url, 'http://node');
+      return reply({
+        status: 'ok',
+        ...network.transport.offer({
+          appName: decodeURIComponent(pathname.split('/').pop()!),
+          fluxID: searchParams.get('fluxid')!,
+        }),
+      });
+    }
     if (url.startsWith('/api/addr/')) {
       return res.end(
         JSON.stringify([{ txid: 'b'.repeat(64), vout: 0, satoshis: 50e8, confirmations: 10 }]),
@@ -97,7 +161,8 @@ async function fakeNode(
       return res.end(JSON.stringify({ txid: 'e'.repeat(64) }));
     }
     if (url === '/apps/appregister') return reply(MESSAGE_HASH);
-    if (url === '/daemon/getinfo') return reply({ blocks: HEIGHT });
+    if (url === '/daemon/getinfo') return reply({ blocks: height });
+    if (url === '/daemon/getzelnodecount') return reply({ total: 1, stable: 1 });
     if (url === '/daemon/getblockchaininfo') return reply({ bestblockhash: 'tip' });
     if (url === '/daemon/getblockheader/tip') return reply({ height: TIP.height, time: TIP.time });
     if (url === '/apps/locations') return reply([]);
@@ -138,7 +203,16 @@ async function fakeNode(
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { base, verified, broadcast, open, close: () => new Promise((r) => server.close(r)) };
+  return {
+    base,
+    verified,
+    broadcast,
+    routes,
+    sent,
+    opened,
+    open,
+    close: () => new Promise((r) => server.close(r)),
+  };
 }
 
 function configFor(base: string): Config {
@@ -295,5 +369,157 @@ test('the deploy tool lists each problem flux-spec finds in a specification', as
     assert.equal(node.verified.length, 0);
   } finally {
     await node.close();
+  }
+});
+
+/** A node at a height the network accepts v9 at, asking for the network's payment address there. */
+const v9Node = () =>
+  fakeNode(null, undefined, [], undefined, appPaymentAddress(MAINNET, V9_HEIGHT), {
+    height: V9_HEIGHT,
+  });
+
+/** A v9 document as an agent writes it: only what has no default, and no owner. */
+const v9App = (component: Record<string, unknown> = {}) => ({
+  version: 9,
+  name: 'vault9',
+  description: 'A v9 app',
+  instances: 3,
+  ttl: 2592000,
+  contacts: { email: ['ops@example.com'] },
+  components: {
+    web: {
+      name: 'web',
+      description: 'Web',
+      image: 'nginx:1.27',
+      cpu: 0.5,
+      memory: 300,
+      rootFsGb: 2,
+      ports: { http: { containerPort: 80, hostPort: 31000 } },
+      ...component,
+    },
+  },
+});
+
+test('once the network accepts v9, build_spec refuses and points to the v9 guide', async () => {
+  const node = await fakeNode(null, undefined, [], undefined, undefined, { height: V9_HEIGHT });
+  try {
+    const { isError, body } = await callTool(configFor(node.base), 'flux_build_spec', {
+      name: 'shop',
+      components: [{ image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5 }],
+    });
+    assert.equal(isError, true);
+    assert.match(body.error, /accepts v9 specs from height 3300000: write a v9 document/);
+    assert.match(body.error, /flux:\/\/guide\/spec-format-v9/);
+  } finally {
+    await node.close();
+  }
+});
+
+test('below the v9 height, build_spec writes a v8 spec', async () => {
+  const node = await fakeNode(null);
+  try {
+    const { isError, body } = await callTool(configFor(node.base), 'flux_build_spec', {
+      name: 'shop',
+      components: [{ image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5 }],
+    });
+    assert.equal(isError, false);
+    assert.equal(body.spec.version, 8);
+    assert.equal(body.valid, true);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a v9 document is verified and priced on the v2 routes, never the v1 ones', async () => {
+  const node = await v9Node();
+  try {
+    const validated = await callTool(configFor(node.base), 'flux_validate_spec', { spec: v9App() });
+    assert.equal(validated.isError, false, JSON.stringify(validated.body));
+    assert.equal(validated.body.valid, true);
+    assert.equal(validated.body.action, 'register');
+    assert.equal(validated.body.spec.version, 9);
+    assert.equal(validated.body.spec.owner, OWNER.zelid, 'owned by the configured Flux ID');
+    assert.equal(validated.body.spec.components.web.init, true, "flux-spec's defaults filled in");
+
+    const quoted = await callTool(configFor(node.base), 'flux_quote_app', { spec: v9App() });
+    assert.equal(quoted.isError, false, JSON.stringify(quoted.body));
+    assert.equal(quoted.body.payFlux, 1.23456789);
+
+    assert.ok(node.routes.includes('/v2/apps/verifications'));
+    assert.ok(node.routes.includes('/v2/apps/quotes'));
+    assert.equal(node.routes.filter((r) => r.startsWith('/apps/verifyapp')).length, 0);
+    assert.equal(node.routes.filter((r) => r === '/apps/calculatefiatandfluxprice').length, 0);
+  } finally {
+    await node.close();
+  }
+});
+
+test('a v9 registry login is refused in the clear and judged by the private rules when private', async () => {
+  const node = await v9Node();
+  try {
+    const spec = v9App({ imageAuth: 'registryuser:hunter2' });
+    const clear = await callTool(configFor(node.base), 'flux_validate_spec', {
+      spec,
+      network: false,
+    });
+    assert.equal(clear.body.valid, false);
+    assert.match(clear.body.errors.join('\n'), /imageAuth requires an encrypted spec/);
+    const sealed = await callTool(configFor(node.base), 'flux_validate_spec', {
+      spec,
+      private: true,
+      network: false,
+    });
+    assert.equal(sealed.body.valid, true, JSON.stringify(sealed.body));
+  } finally {
+    await node.close();
+  }
+});
+
+test("a private v9 deploy reaches the node only sealed, opens there to the owner's spec, and is paid", async () => {
+  const transport = await TestTransportNode.create({ name: 'mcp-test' });
+  const node = await fakeNode(
+    null,
+    undefined,
+    [],
+    undefined,
+    appPaymentAddress(transport.chain, V9_HEIGHT),
+    { height: V9_HEIGHT, transport },
+  );
+  const MARKER = 'registryuser:hunter2';
+  try {
+    const config = { ...configFor(node.base), chain: transport.chain };
+    const { isError, body } = await callTool(config, 'flux_deploy_app', {
+      spec: v9App({ imageAuth: MARKER }),
+      private: true,
+      confirm: true,
+    });
+    assert.equal(isError, false, JSON.stringify(body));
+    assert.equal(body.executed, true);
+    assert.ok(node.routes.includes('/v2/apps/submissions'));
+    for (const text of node.sent)
+      assert.equal(text.includes(MARKER), false, 'nothing private in the clear');
+    assert.ok(node.opened.length > 0);
+    for (const spec of node.opened) {
+      assert.equal((spec.components as { web: { imageAuth: string } }).web.imageAuth, MARKER);
+    }
+    const outs = utxolib.Transaction.fromHex(node.broadcast[0]!, utxolib.networks.flux).outs;
+    assert.equal(outs[0]!.value, 123456789);
+  } finally {
+    await node.close();
+  }
+});
+
+test('the network info names the spec version the network takes', async () => {
+  for (const [height, version] of [
+    [HEIGHT, 8],
+    [V9_HEIGHT, 9],
+  ] as const) {
+    const node = await fakeNode(null, undefined, [], undefined, undefined, { height });
+    try {
+      const { body } = await callTool(configFor(node.base), 'flux_get_network_info', {});
+      assert.equal(body.specVersion, version, String(height));
+    } finally {
+      await node.close();
+    }
   }
 });

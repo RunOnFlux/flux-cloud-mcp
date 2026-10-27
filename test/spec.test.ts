@@ -3,33 +3,38 @@ import assert from 'node:assert/strict';
 import type { PublishedSpec } from '@runonflux/flux-cloud';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_LIFETIME_SECONDS } from '@runonflux/flux-spec';
+import { V9_ACTIVATION } from '@runonflux/flux-spec';
 import {
   MAINNET,
+  PICKED_PORTS,
   buildSpecification,
+  completeV8,
   componentList,
   durabilityWarnings,
   expireForMonths,
-  formatSpecification,
   registeredSpec,
-  signablePayload,
+  submittedSpec,
+  v9Active,
   validateSpecification,
   versionClass,
 } from '../src/spec.js';
+import { specFormatV9 } from '../src/docs.js';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Doc = Record<string, any>;
 
 const OWNER = '196GJWyLxzAw3MirTT7Bqs2iGpUQio29GH';
 const START = { chain: MAINNET, height: 2900000 };
 const MONTH = expireForMonths(1, START);
 
-test('formatSpecification reproduces the FluxOS key order byte for byte', () => {
-  const spec = formatSpecification(
+test("completeV8 adds this server's defaults and leaves every rule to flux-spec", () => {
+  const spec = completeV8(
     {
       name: 'demo',
       description: 'd',
       owner: OWNER,
       compose: [
         {
-          name: 'web',
-          description: 'w',
           repotag: 'nginx:1.27',
           ports: [31080],
           domains: [''],
@@ -40,49 +45,22 @@ test('formatSpecification reproduces the FluxOS key order byte for byte', () => 
           cpu: 0.5,
           ram: 500,
           hdd: 5,
+          repoauth: '',
         },
       ],
       instances: 3,
-      expire: MONTH,
+      contacts: [],
+      geolocation: [],
+      nodes: [],
+      staticip: false,
     },
     START,
-  );
-  assert.deepEqual(Object.keys(spec), [
-    'version',
-    'name',
-    'description',
-    'owner',
-    'compose',
-    'instances',
-    'contacts',
-    'geolocation',
-    'expire',
-    'nodes',
-    'staticip',
-    'enterprise',
-  ]);
-  assert.deepEqual(Object.keys(spec.compose[0]!), [
-    'name',
-    'description',
-    'repotag',
-    'ports',
-    'domains',
-    'environmentParameters',
-    'commands',
-    'containerPorts',
-    'containerData',
-    'cpu',
-    'ram',
-    'hdd',
-    'repoauth',
-  ]);
+  ) as Doc;
+  assert.equal(spec.version, 8);
+  assert.equal(spec.expire, MONTH, 'one network month when no term is given');
   assert.equal(spec.enterprise, '');
-  assert.equal('datacenter' in spec, false);
-  assert.equal(validateSpecification(spec, START).length, 0);
-  assert.equal(
-    signablePayload(spec, 1700000000000, 'fluxappregister'),
-    `fluxappregister1${JSON.stringify(spec)}1700000000000`,
-  );
+  assert.equal(spec.compose[0].name, 'demo');
+  assert.equal(validateSpecification(spec as never, START).length, 0);
 });
 
 test('buildSpecification fills in ports, names and replication from simple inputs', () => {
@@ -104,7 +82,7 @@ test('buildSpecification fills in ports, names and replication from simple input
       months: 3,
     },
     START,
-  );
+  ) as Doc;
   assert.equal(spec.compose.length, 2);
   assert.equal(spec.compose[0]!.name, 'myshop1');
   assert.equal(spec.compose[1]!.name, 'myshop2');
@@ -119,13 +97,15 @@ test('buildSpecification fills in ports, names and replication from simple input
   assert.deepEqual(validateSpecification(spec, START), []);
   // deterministic: the same name always maps to the same ports
   assert.equal(
-    buildSpecification(
-      {
-        name: 'myshop',
-        owner: OWNER,
-        components: [{ image: 'a:1', cpu: 0.1, ram: 100, hdd: 1, ports: [{ containerPort: 1 }] }],
-      },
-      START,
+    (
+      buildSpecification(
+        {
+          name: 'myshop',
+          owner: OWNER,
+          components: [{ image: 'a:1', cpu: 0.1, ram: 100, hdd: 1, ports: [{ containerPort: 1 }] }],
+        },
+        START,
+      ) as Doc
     ).compose[0]!.ports[0],
     port,
   );
@@ -139,9 +119,8 @@ test('validateSpecification catches the rules FluxOS enforces', () => {
       components: [{ image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5 }],
     },
     START,
-  );
-  const errorsFor = (patch: Partial<typeof base>) =>
-    validateSpecification({ ...base, ...patch }, START);
+  ) as Doc;
+  const errorsFor = (patch: Doc) => validateSpecification({ ...base, ...patch } as never, START);
   assert.match(errorsFor({ name: 'fluxthing' }).join(), /^name: .*must not start with "flux"/);
   assert.match(errorsFor({ name: '-bad' }).join(), /^name: .*internal hyphens/);
   assert.match(errorsFor({ instances: 0 }).join(), /^instances: /);
@@ -189,12 +168,13 @@ test('durabilityWarnings flags data with no sync mode and enterprise ports', () 
     },
     START,
   );
-  const warnings = durabilityWarnings(spec).join('\n');
+  const warnings = durabilityWarnings(submittedSpec(spec, START)).join('\n');
   assert.match(warnings, /no sync mode/);
   assert.match(warnings, /enterprise port/);
+  const doc = spec as Doc;
   for (const containerData of ['r:/data', 'g:/data', 's:/data']) {
-    const synced = { ...spec, compose: [{ ...spec.compose[0]!, containerData, ports: [31080] }] };
-    assert.deepEqual(durabilityWarnings(synced), [], containerData);
+    const synced = { ...doc, compose: [{ ...doc.compose[0]!, containerData, ports: [31080] }] };
+    assert.deepEqual(durabilityWarnings(submittedSpec(synced as never, START)), [], containerData);
   }
 });
 
@@ -243,7 +223,7 @@ test('a version no loaded package handles is refused, never read as another', ()
     () =>
       validateSpecification(
         {
-          ...formatSpecification({ name: 'x', owner: OWNER }, START),
+          ...completeV8({ name: 'x', owner: OWNER, compose: [] }, START),
           version: 99,
         },
         START,
@@ -252,8 +232,8 @@ test('a version no loaded package handles is refused, never read as another', ()
   );
 });
 
-test('formatSpecification fills a missing component name and description', () => {
-  const spec = formatSpecification(
+test('completeV8 fills a missing component name and description', () => {
+  const spec = completeV8(
     {
       name: 'bare',
       description: 'd',
@@ -261,13 +241,65 @@ test('formatSpecification fills a missing component name and description', () =>
       compose: [{ repotag: 'nginx:1.27', containerData: 'r:/data', cpu: 0.5, ram: 500, hdd: 5 }],
     },
     START,
-  );
+  ) as Doc;
   assert.equal(spec.compose[0]!.name, 'bare');
   assert.equal(spec.compose[0]!.description, 'bare component of bare');
-  assert.deepEqual(validateSpecification(spec, START), []);
+});
+
+test('v9 is active from the height flux-spec names for the chain, and not before', () => {
+  const from = V9_ACTIVATION.heightOn(MAINNET);
+  assert.equal(from, 3223500);
+  assert.equal(v9Active({ chain: MAINNET, height: from - 1 }), false);
+  assert.equal(v9Active({ chain: MAINNET, height: from }), true);
+});
+
+test('a v9 document is judged as it is: defaults filled, and imageAuth only private', () => {
+  const at = { chain: MAINNET, height: 3300000 };
+  const document = {
+    version: 9,
+    name: 'shop',
+    description: 'A shop',
+    owner: OWNER,
+    instances: 3,
+    ttl: 2592000,
+    contacts: { email: ['ops@example.com'] },
+    components: { web: { name: 'web', image: 'nginx:1.27', cpu: 0.5, memory: 300 } },
+  };
+  assert.deepEqual(validateSpecification(document as never, at), []);
+  const secret = {
+    ...document,
+    components: { web: { ...document.components.web, imageAuth: 'u:p' } },
+  };
+  assert.match(
+    validateSpecification(secret as never, at).join(),
+    /imageAuth requires an encrypted spec/,
+  );
+  assert.deepEqual(validateSpecification(secret as never, at, { private: true }), []);
+});
+
+test("the v9 guide is flux-spec's schema, field by field", () => {
+  const guide = specFormatV9();
+  assert.match(guide, /^# Flux v9 application specification/);
+  assert.ok(guide.includes('- `ttl` (integer, required): Subscription duration in seconds.'));
+  assert.ok(guide.includes('- `owner` (string, required): '));
+  assert.ok(guide.includes('- `memory` (integer, required): Memory in whole MB.'));
+  assert.ok(guide.includes('- `imageAuth` (string | null, default null, private app only)'));
+  assert.ok(guide.includes('- `hostPort` (hostPort, required)'));
+  assert.ok(guide.includes('Refused: 8384, 27017, 22,'));
+  assert.ok(guide.includes('16100-16299'));
+  assert.ok(guide.includes('Billed extra: 8080, 8081, 8443, 6667, 0-1023.'));
 });
 
 test('premium ports are flux-spec pricing tiers', async () => {
   const { isPortEnterprise } = await import('../src/spec.js');
   assert.deepEqual([80, 8080, 6667, 31000].map(isPortEnterprise), [true, true, true, false]);
+});
+
+test('the band public ports are picked from holds no port flux-spec-policy bills extra', async () => {
+  const { isPortEnterprise } = await import('../src/spec.js');
+  const premium = [];
+  for (let port = PICKED_PORTS.min; port <= PICKED_PORTS.max; port += 1) {
+    if (isPortEnterprise(port)) premium.push(port);
+  }
+  assert.deepEqual(premium, []);
 });

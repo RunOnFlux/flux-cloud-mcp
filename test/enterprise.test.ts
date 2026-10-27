@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { PublishedSpec } from '@runonflux/flux-cloud';
 import {
   constants,
   createDecipheriv,
@@ -15,10 +14,11 @@ import {
   buildSpecification,
   componentList,
   describeComponent,
-  openedSpec,
   versionClass,
-  type AppSpec,
 } from '../src/spec.js';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AppSpec = Record<string, any>;
 
 const OWNER = '196GJWyLxzAw3MirTT7Bqs2iGpUQio29GH';
 const START = { chain: MAINNET, height: 2900000 };
@@ -71,19 +71,17 @@ function nodeKeys() {
   return { pem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), privateKey };
 }
 
-test('a private app opened from its published record cancels as a sealed update the node opens', async () => {
+test("a private app's cancellation is a sealed update the node opens", async () => {
   const { pem, privateKey } = nodeKeys();
   const doc = cleartextDoc();
-  const published: PublishedSpec = {
-    ...doc,
-    compose: [],
-    contacts: [],
-    enterprise: 'c2VhbGVk',
-    hash: 'h',
+  // The private door takes no `enterprise`: the spec is the owner's cleartext.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { enterprise, ...document } = doc;
+  const opened = OpenedSpec.fromSubmission(document, {
+    purpose: ValidationPurpose.REGISTRATION,
+    chain: MAINNET,
     height: START.height,
-  };
-  const content = { compose: doc.compose, contacts: doc.contacts };
-  const opened = openedSpec(published, content, MAINNET);
+  });
   assert.deepEqual(
     componentList(opened).map((c) => c.image),
     ['ghcr.io/x/y:1'],

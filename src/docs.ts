@@ -1,5 +1,7 @@
 /** Guide texts served as MCP resources so a host can load them into context. */
 
+import { FluxAppSpecV9, SpecConstraintsV9 } from '@runonflux/flux-spec';
+
 export const OVERVIEW = `# Flux Cloud, for agents
 
 Flux Cloud is a decentralized cloud: thousands of independently operated
@@ -16,8 +18,11 @@ server's environment. \`flux_generate_keys\` creates a fresh pair.
 
 ## How a deployment works
 
-1. Describe the app: name, Docker image(s), ports, cpu/ram/hdd per component,
-   instance count, term. \`flux_build_spec\` turns that into a v8 spec.
+1. Write the spec. Until the network accepts v9, describe the app (name,
+   Docker images, ports, cpu/ram/hdd per component, instance count, term) and
+   \`flux_build_spec\` turns that into a v8 spec. Once it accepts v9, write a v9
+   document as \`flux://guide/spec-format-v9\` describes; \`flux_get_network_info\`
+   says which the network takes.
 2. \`flux_quote_app\` returns the price in USD and the FLUX to pay.
 3. \`flux_deploy_app\` with \`confirm: true\` validates the spec on a node, signs it
    with the Flux ID, broadcasts it, and pays the quoted FLUX from the payment
@@ -35,8 +40,9 @@ names as its cancellation: the shortest term the network sells.
 Each instance is reachable at \`http://<node-ip>:<port>\` for every public port
 in the spec. The network also serves \`https://<appname>.app.runonflux.io\`
 (an alias for the first public port) and \`<appname>_<port>.app.runonflux.io\`
-for every public port, load balanced across instances. Custom domains go in the component's
-\`domains\` list, one per port, and need a CNAME to \`<appname>.app.runonflux.io\`.
+for every public port, load balanced across instances. Custom domains are set per port (a v8
+component's \`domains\`, a v9 component's \`loadBalancing\`) and need a CNAME to
+\`<appname>.app.runonflux.io\`.
 
 ## Rules of thumb
 
@@ -44,14 +50,15 @@ for every public port, load balanced across instances. Custom domains go in the 
   resource or term the network refuses, with the field and the reason; propose
   values and correct what they report.
 - Some public ports are billed extra; the spec tools warn when one is used.
-- Persisted paths must be prefixed \`r:\` (replicated) to survive instance moves.
-- Give images an explicit tag: without one a node pulls whatever \`latest\` is when it installs. Images must be public unless \`repoauth\` is set.
+- Persisted data must be replicated to survive instance moves: \`r:\` in a v8
+  \`containerData\`, the \`syncFirst\` sync mode in v9.
+- Give images an explicit tag: without one a node pulls whatever \`latest\` is when it installs. Images must be public unless a registry login is set (v8 \`repoauth\`, v9 \`imageAuth\`).
 - Terms are given in network months; \`flux_get_network_info\` shows how many
   blocks one month is at the current height. Longer terms are discounted.
 - Flux sets only the container's Cmd, never Entrypoint.
 `;
 
-export const SPEC_FORMAT = `# Flux v8 application specification
+export const SPEC_FORMAT_V8 = `# Flux v8 application specification
 
 \`\`\`json
 {
@@ -135,12 +142,12 @@ export const GOTCHAS = `# Things that are easy to get wrong on Flux
 - **Acceptance is not instant.** The payment needs a confirmation (about 30
   seconds per block), then nodes pair it with the message. Expect 2-10
   minutes, then image pull time.
-- **Node-local data disappears.** Instances move when nodes churn. Persist
-  with \`r:\` and run 3+ instances if the data matters.
+- **Node-local data disappears.** Instances move when nodes churn. Replicate
+  it (v8 \`r:\`, v9 \`syncFirst\`) and run 3+ instances if the data matters.
 - **Entrypoint images.** Flux only sets Cmd, so an image whose ENTRYPOINT is a
   binary cannot be given a shell command through \`commands\`.
 - **Ports must be unique per node.** Two apps using the same public port
-  cannot share a node; pick unusual ports, as \`flux_build_spec\` does.
+  cannot share a node; pick unusual ports, as \`flux_build_spec\` does for v8.
 - **Non-streamed HTTP through the shared domain times out at 25 s.** Long
   requests must stream or use the direct \`ip:port\`.
 - **Updates cost the difference.** The network credits the unused part of the
@@ -148,3 +155,82 @@ export const GOTCHAS = `# Things that are easy to get wrong on Flux
 - **Enterprise apps need ArcaneOS nodes.** Only they can decrypt and validate
   a private spec; this server selects one automatically.
 `;
+
+/** A JSON Schema node, as far as the guide reads it. */
+interface SchemaNode {
+  $ref?: string;
+  type?: string | string[];
+  const?: unknown;
+  enum?: unknown[];
+  oneOf?: SchemaNode[];
+  default?: unknown;
+  description?: string;
+  required?: string[];
+  properties?: Record<string, SchemaNode>;
+  'x-secret'?: boolean;
+}
+
+/** A node's type in a few words: its `$ref`'s name, its constant, its choices or its JSON type. */
+function typeOf(node: SchemaNode): string {
+  if (node.$ref) return node.$ref.replace('#/$defs/', '');
+  if (node.const !== undefined) return JSON.stringify(node.const);
+  if (node.enum) return node.enum.map((v) => JSON.stringify(v)).join(' | ');
+  if (Array.isArray(node.type)) return node.type.join(' | ');
+  if (node.type) return node.type;
+  if (node.oneOf) return [...new Set(node.oneOf.map(typeOf))].join(' | ');
+  return 'object';
+}
+
+/** One section of the guide: every property of `node`, as the schema states it. */
+function section(title: string, node: SchemaNode | undefined): string {
+  if (!node?.properties) return '';
+  const required = new Set(node.required ?? []);
+  const lines = Object.entries(node.properties).map(([name, field]) => {
+    const notes = [typeOf(field)];
+    if (required.has(name)) notes.push('required');
+    if (field.default !== undefined) notes.push(`default ${JSON.stringify(field.default)}`);
+    if (field['x-secret']) notes.push('private app only');
+    return `- \`${name}\` (${notes.join(', ')})${field.description ? `: ${field.description}` : ''}`;
+  });
+  return `## ${title}\n\n${lines.join('\n')}\n`;
+}
+
+/** Port numbers as the constraints give them: single ports, then inclusive ranges. */
+function portList(ports: { ranges: number[][]; individual: number[] }): string {
+  return [...ports.individual.map(String), ...ports.ranges.map(([lo, hi]) => `${lo}-${hi}`)].join(
+    ', ',
+  );
+}
+
+/**
+ * The v9 specification, field by field, from flux-spec's submission schema:
+ * each field's type, whether it is required, its default and its description,
+ * and the host ports the network refuses or bills extra.
+ */
+export function specFormatV9(): string {
+  const schema = FluxAppSpecV9.submissionSchema as SchemaNode & {
+    $defs: Record<string, SchemaNode>;
+  };
+  const defs = schema.$defs;
+  return [
+    '# Flux v9 application specification\n\n' +
+      "Generated from flux-spec's v9 submission schema. A field with a default may be left out;\n" +
+      'the network fills it in. Write the document as JSON and pass it as `spec`; validation\n' +
+      'reports each field the network refuses, with its path and the reason. Components are\n' +
+      "keyed by name in `components`, ports by name in each component's `ports`. A private\n" +
+      'app (any `private app only` field, or `private: true`) is sealed for the network.\n',
+    section('The app', schema),
+    section('contacts', schema.properties?.contacts),
+    section('placement', schema.properties?.placement),
+    section('A component (`components.<name>`)', defs.component),
+    section('persistentStorage', defs.persistentStorage),
+    section('A mount (`persistentStorage.mounts.<path>`)', defs.mount),
+    section('A port (`ports.<name>`)', defs.portEntry),
+    section('A load balancer (`loadBalancing.<port name>`)', defs.loadBalancingEntry),
+    '## Host ports\n\n' +
+      `Refused: ${portList(SpecConstraintsV9.bannedPorts)}.\n\n` +
+      `Billed extra: ${portList(SpecConstraintsV9.premiumPorts)}.\n`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}

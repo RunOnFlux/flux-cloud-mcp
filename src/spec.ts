@@ -2,31 +2,33 @@
  * Flux application specifications.
  *
  * Every rule the network holds a spec to — validation, the canonical form the
- * owner signs, banned and premium ports, term lengths — is flux-spec's, reached
- * through the class for a document's own version. This module turns a caller's
- * partial input into a complete v8 spec, reads published specs of any version
- * through their registration, and adds advice the network does not enforce.
+ * owner signs, banned and premium ports, term lengths, which version a network
+ * accepts — is flux-spec's, reached through the class for a document's own
+ * version. This module completes a caller's v8 document with this server's
+ * defaults, builds a v8 document from a friendly description, reads published
+ * specs of any version through their registration, and adds advice the network
+ * does not enforce. A v9 document is written by its caller and judged by
+ * flux-spec as it is.
  */
 
 import {
   Chain,
   DEFAULT_LIFETIME_SECONDS,
   FluxAppSpecBase,
+  OpenedSpec,
+  V9_ACTIVATION,
   ValidationError,
   ValidationPurpose,
-  buildSignaturePayload,
   type AppSpecClass,
   type AppComponent as DomainComponent,
   type AppSpec as DomainSpec,
 } from '@runonflux/flux-spec';
 import { RegisteredSpec, deserializeSpec } from '@runonflux/flux-spec-backend';
 import { PORT_TIER, classifyPort } from '@runonflux/flux-spec-policy';
-import type { PrivateContent, PublishedSpec } from '@runonflux/flux-cloud';
+import type { PublishedSpec, SpecDocument } from '@runonflux/flux-cloud';
 
-export const SPEC_VERSION = 8;
-export const REGISTER_TYPE = 'fluxappregister';
-export const UPDATE_TYPE = 'fluxappupdate';
-export const MESSAGE_VERSION = 1;
+/** The version `buildSpecification` writes. */
+export const BUILT_SPEC_VERSION = 8;
 
 export const MAINNET = Chain.named('main');
 
@@ -42,6 +44,11 @@ export interface TermStart {
   height: number;
 }
 
+/** Whether the network accepts v9 specs at `at`'s height. */
+export function v9Active(at: TermStart): boolean {
+  return V9_ACTIVATION.isActive(at.chain, at.height);
+}
+
 /** The term, in blocks, that lasts `months` network months from `start`. */
 export function expireForMonths(months: number, start: TermStart): number {
   return Math.round(start.chain.blocksFor(months * DEFAULT_LIFETIME_SECONDS, start.height));
@@ -54,58 +61,11 @@ export function versionClass(version: number): AppSpecClass {
   return VersionClass;
 }
 
-export interface AppComponent {
-  name: string;
-  description: string;
-  repotag: string;
-  ports: number[];
-  domains: string[];
-  environmentParameters: string[];
-  commands: string[];
-  containerPorts: number[];
-  containerData: string;
-  cpu: number;
-  ram: number;
-  hdd: number;
-  repoauth: string;
-}
-
-export interface AppSpec {
-  version: number;
-  name: string;
-  description: string;
-  owner: string;
-  compose: AppComponent[];
-  instances: number;
-  contacts: string[];
-  geolocation: string[];
-  expire: number;
-  nodes: string[];
-  staticip: boolean;
-  datacenter?: boolean;
-  enterprise: string;
-}
-
-/** A specification as a node serves it: any version's fields, and where and when it was accepted. */
-
 /** A published specification as the network registered it. A store's `_id` is not part of the record. */
 export function registeredSpec(doc: PublishedSpec, chain: Chain): RegisteredSpec {
   const record: Record<string, unknown> = { ...doc };
   delete record._id;
   return RegisteredSpec.deserialize(record, { chain });
-}
-
-/** A private v8 app's sealed payload, as its owner reads it from a node. */
-
-/**
- * A private v8 app's cleartext spec: its published metadata with the payload in
- * place of the sealed blob, judged at the height it was registered.
- */
-export function openedSpec(doc: PublishedSpec, content: PrivateContent, chain: Chain): DomainSpec {
-  return versionClass(doc.version).deserialize(
-    { ...doc, compose: content.compose, contacts: content.contacts, enterprise: '' },
-    { chain, height: doc.height },
-  );
 }
 
 /** A spec's components; none for a sealed spec. */
@@ -128,65 +88,42 @@ export function describeComponent(component: DomainComponent) {
 
 export const isPortEnterprise = (port: number): boolean => classifyPort(port) === PORT_TIER.PREMIUM;
 
-export function formatComponent(component: ComponentInput): AppComponent {
-  return {
-    name: String(component.name ?? ''),
-    description: String(component.description ?? ''),
-    repotag: String(component.repotag ?? ''),
-    ports: (component.ports ?? []).map(Number),
-    domains: (component.domains ?? []).map(String),
-    environmentParameters: (component.environmentParameters ?? []).map(String),
-    commands: (component.commands ?? []).map(String),
-    containerPorts: (component.containerPorts ?? []).map(Number),
-    containerData: String(component.containerData ?? ''),
-    cpu: Number(component.cpu),
-    ram: Number(component.ram),
-    hdd: Number(component.hdd),
-    repoauth: String(component.repoauth ?? ''),
-  };
-}
-
-/** A specification as a caller may hand it in: any field may be missing. */
-export type ComponentInput = { [K in keyof AppComponent]?: AppComponent[K] | undefined };
-export type SpecInput = { [K in keyof Omit<AppSpec, 'compose'>]?: AppSpec[K] | undefined } & {
-  compose?: ComponentInput[] | undefined;
+/** A v8 component as a caller may hand it in: its name and description may be missing. */
+export type V8ComponentInput = Record<string, unknown> & {
+  name?: string | undefined;
+  description?: string | undefined;
 };
 
-/** A complete specification from a caller's partial one; with no `expire`, one network month from `start`. */
-export function formatSpecification(
-  spec: SpecInput & { owner: string },
-  start: TermStart,
-): AppSpec {
-  const name = String(spec.name ?? '');
-  const compose = spec.compose ?? [];
-  const formatted: AppSpec = {
-    version: Number(spec.version ?? SPEC_VERSION),
-    name,
-    description: String(spec.description ?? ''),
-    owner: String(spec.owner),
-    // A single unnamed component takes the app's name, as Flux Cloud does, and
-    // an undescribed one is described by its name so the spec stays valid.
+/** A v8 document as a caller may hand it in: its term and its components' names may be missing. */
+export type V8DocumentInput = Record<string, unknown> & {
+  name: string;
+  owner: string;
+  compose: V8ComponentInput[];
+  expire?: number | undefined;
+};
+
+/**
+ * A caller's v8 document with this server's defaults: a single unnamed
+ * component takes the app's name, as Flux Cloud does, an undescribed one is
+ * described by its name, and with no `expire` the term is one network month
+ * from `start`. Everything else is flux-spec's to judge.
+ */
+export function completeV8(spec: V8DocumentInput, start: TermStart): SpecDocument {
+  const { name, compose } = spec;
+  return {
+    ...spec,
+    version: BUILT_SPEC_VERSION,
     compose: compose.map((c, i) => {
       const componentName = c.name ?? (compose.length === 1 ? name : `${name}${i + 1}`);
-      return formatComponent({
+      return {
         ...c,
         name: componentName,
         description: c.description || `${componentName} component of ${name}`,
-      });
+      };
     }),
-    instances: Number(spec.instances ?? 3),
-    contacts: (spec.contacts ?? []).map(String),
-    geolocation: (spec.geolocation ?? []).map(String),
-    expire: Number(spec.expire ?? expireForMonths(1, start)),
-    nodes: (spec.nodes ?? []).map(String),
-    staticip: Boolean(spec.staticip),
-    enterprise: '',
-  };
-  // `datacenter` is only emitted when explicitly set; FluxOS drops it otherwise.
-  if (spec.datacenter !== undefined) formatted.datacenter = Boolean(spec.datacenter);
-  // `enterprise` is always emitted last, empty string for a normal app.
-  formatted.enterprise = spec.enterprise ? String(spec.enterprise) : '';
-  return formatted;
+    expire: spec.expire ?? expireForMonths(1, start),
+    enterprise: spec.enterprise ?? '',
+  } as SpecDocument;
 }
 
 /** A flux-spec validation entry as one line: where, then what. */
@@ -200,16 +137,29 @@ export function describeValidationError(error: ValidationError): string[] {
 }
 
 /**
- * What the network would refuse in this specification as a registration at
- * `at`'s height, judged by flux-spec as a node judges it.
+ * The spec flux-spec builds from a document submitted as a registration at
+ * `at`'s height: through the private door for a private app, else the class
+ * for the document's version. Throws flux-spec's ValidationError.
  */
-export function validateSpecification(spec: AppSpec, at: TermStart): string[] {
+export function submittedSpec(
+  document: SpecDocument,
+  at: TermStart,
+  options: { private?: boolean | undefined } = {},
+): DomainSpec {
+  const context = { purpose: ValidationPurpose.REGISTRATION, chain: at.chain, height: at.height };
+  return options.private
+    ? OpenedSpec.fromSubmission(document, context)
+    : versionClass(document.version).fromSubmission(document, context);
+}
+
+/** What the network would refuse in this document as a registration at `at`'s height. */
+export function validateSpecification(
+  document: SpecDocument,
+  at: TermStart,
+  options: { private?: boolean | undefined } = {},
+): string[] {
   try {
-    versionClass(spec.version).fromSubmission(spec, {
-      purpose: ValidationPurpose.REGISTRATION,
-      chain: at.chain,
-      height: at.height,
-    });
+    submittedSpec(document, at, options);
     return [];
   } catch (error) {
     if (!ValidationError.isValidationError(error)) throw error;
@@ -221,8 +171,11 @@ export function validateSpecification(spec: AppSpec, at: TermStart): string[] {
  * The form the owner signs: flux-spec's canonical form of the document
  * submitted, cleartext or sealed. Nodes verify the signature over this form.
  */
-export function signedForm(spec: AppSpec, chain: Chain = MAINNET): AppSpec {
-  return deserializeSpec(spec, { chain }).toCanonical() as unknown as AppSpec;
+export function signedForm(
+  document: SpecDocument,
+  chain: Chain = MAINNET,
+): Record<string, unknown> {
+  return deserializeSpec(document, { chain }).toCanonical() as Record<string, unknown>;
 }
 
 /**
@@ -230,12 +183,12 @@ export function signedForm(spec: AppSpec, chain: Chain = MAINNET): AppSpec {
  * when nodes go away, so data with no sync mode, which lives on one node, is
  * lost with it.
  */
-export function durabilityWarnings(spec: AppSpec, chain: Chain = MAINNET): string[] {
+export function durabilityWarnings(spec: DomainSpec): string[] {
   const warnings: string[] = [];
-  for (const component of componentList(deserializeSpec(spec, { chain }))) {
+  for (const component of componentList(spec)) {
     if (component.persistentStorage.sync === null) {
       warnings.push(
-        `${component.name}: its data has no sync mode, so it stays on one node and is lost when the instance moves. Use syncFirst ("r:" in a v8 containerData) to replicate it across instances, or activeStandby ("g:") for primary/standby.`,
+        `${component.name}: its data has no sync mode, so it stays on one node and is lost when the instance moves. Give it the syncFirst mode to replicate it across instances, or activeStandby for primary/standby.`,
       );
     }
     for (const port of component.hostPorts()) {
@@ -247,17 +200,12 @@ export function durabilityWarnings(spec: AppSpec, chain: Chain = MAINNET): strin
   return warnings;
 }
 
-/** The exact byte string that the owner signs. */
-export function signablePayload(formatted: AppSpec, timestamp: number, type: string): string {
-  return buildSignaturePayload(type, MESSAGE_VERSION, formatted, timestamp);
-}
-
 // ---------------------------------------------------------------------------
-// Builder from simple inputs
+// v8 builder from simple inputs
 // ---------------------------------------------------------------------------
 
 export interface SimplePort {
-  /** Port exposed on the public internet. Picked from 31000-39999 when omitted. */
+  /** Port exposed on the public internet. Picked when omitted. */
   port?: number | undefined;
   /** Port the container listens on. */
   containerPort: number;
@@ -297,13 +245,20 @@ export interface SimpleApp {
   staticip?: boolean | undefined;
 }
 
+/**
+ * The public ports this builder picks from: a band every height's host port
+ * range holds, clear of the network's banned ports and of every port
+ * flux-spec-policy bills extra.
+ */
+export const PICKED_PORTS = { min: 31000, max: 39999 };
+
 function hashPort(seed: string, index: number): number {
   let h = 2166136261;
   for (const ch of `${seed}:${index}`) {
     h ^= ch.charCodeAt(0);
     h = Math.imul(h, 16777619) >>> 0;
   }
-  return 31000 + (h % 9000);
+  return PICKED_PORTS.min + (h % (PICKED_PORTS.max - PICKED_PORTS.min + 1));
 }
 
 function envList(env: SimpleComponent['env']): string[] {
@@ -312,11 +267,11 @@ function envList(env: SimpleComponent['env']): string[] {
   return Object.entries(env).map(([k, v]) => `${k}=${v}`);
 }
 
-/** Turn a friendly description of an app into a complete, formatted v8 specification. */
-export function buildSpecification(input: SimpleApp, start: TermStart): AppSpec {
+/** Turn a friendly description of an app into a complete v8 document. */
+export function buildSpecification(input: SimpleApp, start: TermStart): SpecDocument {
   const usedPorts = new Set<number>();
   let portIndex = 0;
-  const components = input.components.map((c, i) => {
+  const compose = input.components.map((c, i) => {
     const name = c.name ?? (input.components.length === 1 ? input.name : `${input.name}${i + 1}`);
     const ports: number[] = [];
     const containerPorts: number[] = [];
@@ -336,7 +291,7 @@ export function buildSpecification(input: SimpleApp, start: TermStart): AppSpec 
     }
     const dataPath = c.dataPath ?? '/data';
     const replicate = c.replicateData ?? true;
-    return formatComponent({
+    return {
       name,
       description: c.description ?? `${name} component of ${input.name}`,
       repotag: c.image,
@@ -350,22 +305,19 @@ export function buildSpecification(input: SimpleApp, start: TermStart): AppSpec 
       ram: c.ram,
       hdd: c.hdd,
       repoauth: c.repoauth ?? '',
-    });
+    };
   });
 
-  const expire = input.expireBlocks ?? expireForMonths(input.months ?? 1, start);
-
-  return formatSpecification(
+  return completeV8(
     {
-      version: SPEC_VERSION,
       name: input.name,
       description: input.description ?? `${input.name} on Flux Cloud`,
       owner: input.owner,
-      compose: components,
+      compose,
       instances: input.instances ?? 3,
       contacts: input.contacts ?? [],
       geolocation: input.geolocation ?? [],
-      expire,
+      expire: input.expireBlocks ?? expireForMonths(input.months ?? 1, start),
       nodes: input.nodes ?? [],
       staticip: input.staticip ?? false,
     },
