@@ -25,7 +25,7 @@ import {
 } from '@runonflux/flux-spec';
 import { RegisteredSpec, deserializeSpec } from '@runonflux/flux-spec-backend';
 import { PORT_TIER, classifyPort } from '@runonflux/flux-spec-policy';
-import type { PublishedSpec, SpecDocument } from '@runonflux/flux-cloud';
+import type { PublishedSpec, SpecDocument } from '@runonflux/flux-apps-sdk';
 
 /** The version `buildSpecification` writes. */
 export const BUILT_SPEC_VERSION = 8;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { PublishedSpec } from '@runonflux/flux-cloud';
+import type { PublishedSpec } from '@runonflux/flux-apps-sdk';
 import { createServer as createHttpServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -14,10 +14,11 @@ import {
 import utxolib from '@runonflux/utxo-lib';
 import { TransportEnvelope, appPaymentAddress, buildTransportAad } from '@runonflux/flux-spec';
 import { TestTransportNode } from '@runonflux/flux-spec-crypto/testing';
+import { computeMessageHash, computeMessageHashV2 } from '@runonflux/flux-spec-backend';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { loadConfig, type Config } from '../src/config.js';
-import { generateIdentity } from '@runonflux/flux-cloud';
+import { generateIdentity } from '@runonflux/flux-apps-sdk';
 import { createServer } from '../src/server.js';
 import { MAINNET, buildSpecification, signedForm, registeredSpec } from '../src/spec.js';
 
@@ -68,10 +69,20 @@ interface V2Message {
   contentHash: string;
   timestamp: number;
 }
-const MESSAGE_HASH = 'd'.repeat(64);
 const START = { chain: MAINNET, height: HEIGHT };
 /** One day of 30-second blocks after HEIGHT. */
 const TIP = { height: HEIGHT + 2880, time: 1790000000 };
+
+/** A signed message as a node's submission route takes it. */
+interface Submitted {
+  type: string;
+  version: number;
+  appSpecification: Record<string, unknown>;
+  timestamp: number;
+  contentHash?: string;
+  extend?: boolean;
+  signature: string;
+}
 
 /**
  * One FluxOS node and explorer, as far as planning a deployment reaches them.
@@ -95,6 +106,29 @@ async function fakeNode(
   const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
   const verified: AppSpec[] = [];
   const broadcast: string[] = [];
+  const hashes: string[] = [];
+  /** The hash FluxOS gives a submitted message, recorded as it is answered. */
+  const hashOf = (message: Submitted) => {
+    const hash =
+      message.contentHash === undefined
+        ? computeMessageHash(
+            message.type,
+            message.version,
+            message.appSpecification,
+            message.timestamp,
+            message.signature,
+          )
+        : computeMessageHashV2(
+            message.type,
+            message.version,
+            message.contentHash,
+            message.timestamp,
+            message.extend!,
+            message.signature,
+          );
+    hashes.push(hash);
+    return hash;
+  };
   const unwrap = (wrapped: Buffer) =>
     Buffer.from(
       privateDecrypt(
@@ -174,7 +208,8 @@ async function fakeNode(
         },
       });
     }
-    if (url === '/v2/apps/submissions') return v2(201, { data: { hash: MESSAGE_HASH } });
+    if (url === '/v2/apps/submissions')
+      return v2(201, { data: { hash: hashOf(body as unknown as Submitted) } });
     if (url.startsWith('/apps/transportpubkey/') && network.transport) {
       const { pathname, searchParams } = new URL(url, 'http://node');
       return reply({
@@ -194,7 +229,7 @@ async function fakeNode(
       broadcast.push((body as unknown as { rawtx: string }).rawtx);
       return res.end(JSON.stringify({ txid: 'e'.repeat(64) }));
     }
-    if (url === '/apps/appregister') return reply(MESSAGE_HASH);
+    if (url === '/apps/appregister') return reply(hashOf(body as unknown as Submitted));
     if (url === '/daemon/getinfo') return reply({ blocks: height });
     if (url === '/daemon/getzelnodecount') return reply({ total: 1, stable: 1 });
     if (url === '/daemon/getblockchaininfo') return reply({ bestblockhash: 'tip' });
@@ -245,6 +280,7 @@ async function fakeNode(
     sent,
     opened,
     open,
+    hashes,
     close: () => new Promise((r) => server.close(r)),
   };
 }
@@ -385,7 +421,7 @@ test('the deploy tool pays the network address with the message hash last, and w
     );
     assert.equal(
       Buffer.from(utxolib.script.nullData.output.decode(outs.at(-1)!.script)).toString('utf8'),
-      MESSAGE_HASH,
+      node.hashes[0],
     );
   } finally {
     await node.close();

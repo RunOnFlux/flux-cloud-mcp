@@ -19,21 +19,22 @@ import {
 } from '@runonflux/flux-spec';
 import type { RegisteredSpec } from '@runonflux/flux-spec-backend';
 import {
-  DEFAULT_USD_RATES,
-  FluxClient,
   api,
   appLocations,
   chainTip,
   check,
   currentSession,
+  DEFAULT_USD_RATES,
   execute,
   explorer,
   fetchFluxUsdRate,
   fetchUsdRates,
+  FluxClient,
   generateIdentity,
   identityFromWif,
   instanceEndpoint,
   openPublishedSpec,
+  pickInstance,
   plan,
   pricesInForce,
   pricingContext,
@@ -45,7 +46,7 @@ import {
   type CheckOwner,
   type PublishedSpec,
   type SpecDocument,
-} from '@runonflux/flux-cloud';
+} from '@runonflux/flux-apps-sdk';
 import { ownerSigner, signersFromConfig, type Config } from './config.js';
 import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT_V8, specFormatV9 } from './docs.js';
 import {
@@ -65,7 +66,7 @@ import {
 } from './spec.js';
 
 export const SERVER_NAME = 'flux-cloud';
-export const SERVER_VERSION = '0.2.8';
+export const SERVER_VERSION = '0.2.9';
 
 // ---------------------------------------------------------------------------
 // Schemas shared by several tools
@@ -725,8 +726,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     const lb = api(baseConfig);
     const [doc, locations] = await Promise.all([publishedSpec(lb, name), appLocations(lb, name)]);
     if (!doc) throw new Error(`${name} is not registered on the network.`);
-    const target = nodeIp ?? locations[0]?.ip;
-    if (!target) throw new Error(`${name} has no running instance.`);
+    const target = pickInstance(name, locations, nodeIp);
     const discovered = await componentsFor(config, doc, registeredSpec(doc, config.chain));
     const names = discovered.components.map((c) => c.name);
     let chosen = component;
@@ -1374,7 +1374,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         nodeIp: z
           .string()
           .optional()
-          .describe('ip[:port] of the instance; defaults to the first running one.'),
+          .describe("ip[:port] of one of the app's running instances; defaults to the first one."),
       },
     },
     async ({ name, component, lines, nodeIp }, config) => {
@@ -1408,7 +1408,10 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       inputSchema: {
         name: z.string(),
         component: z.string().optional().describe('Component name for multi-component apps.'),
-        nodeIp: z.string().optional(),
+        nodeIp: z
+          .string()
+          .optional()
+          .describe("ip[:port] of one of the app's running instances; defaults to the first one."),
       },
     },
     async ({ name, component, nodeIp }, config) => {
@@ -1450,15 +1453,16 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         nodeIp: z
           .string()
           .optional()
-          .describe('Required for scope=node; also the node the global command is sent through.'),
+          .describe(
+            "ip[:port] of one of the app's running instances. Required for scope=node; also the node a global command is sent through.",
+          ),
         hard: z.boolean().default(false).describe('For redeploy: also delete the app data.'),
       },
     },
     async ({ name, action, scope, nodeIp, hard }, config) => {
       try {
         const session = await currentSession(requireOwner(config));
-        const target = nodeIp ?? (await appLocations(api(config), name))[0]?.ip;
-        if (!target) throw new Error(`${name} has no running instance.`);
+        const target = pickInstance(name, await appLocations(api(config), name), nodeIp);
         const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
         const global = scope === 'global';
         const path =

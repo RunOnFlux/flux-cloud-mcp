@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { PublishedSpec } from '@runonflux/flux-cloud';
+import type { PublishedSpec } from '@runonflux/flux-apps-sdk';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_LIFETIME_SECONDS } from '@runonflux/flux-spec';
 import { V9_ACTIVATION } from '@runonflux/flux-spec';

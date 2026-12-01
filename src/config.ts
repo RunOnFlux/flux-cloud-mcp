@@ -18,13 +18,13 @@ import {
   MAINNET_ENDPOINTS,
   ownerSignerFromWif,
   paymentSignerFromWif,
-  type FluxCloudSettings,
+  type FluxAppsSettings,
   type OwnerSigner,
   type Signers,
-} from '@runonflux/flux-cloud';
+} from '@runonflux/flux-apps-sdk';
 
 /** flux-cloud's settings, and the two keys this server signs with. */
-export interface Config extends FluxCloudSettings {
+export interface Config extends FluxAppsSettings {
   ownerWif: string | undefined;
   payerWif: string | undefined;
 }

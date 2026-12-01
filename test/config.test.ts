@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { currentSession, generateIdentity } from '@runonflux/flux-cloud';
+import { currentSession, generateIdentity } from '@runonflux/flux-apps-sdk';
 import { loadConfig, ownerSigner, signersFromConfig } from '../src/config.js';
 
 test('one Flux ID key keeps one signer, so its FluxOS session is signed once', async () => {
