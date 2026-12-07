@@ -15,9 +15,11 @@ import {
   ValidationError,
   ValidationPurpose,
   type AppComponent as DomainComponent,
+  SealedSpecBase,
   type AppSpec as DomainSpec,
+  type SpecDocument,
 } from '@runonflux/flux-spec';
-import type { RegisteredSpec } from '@runonflux/flux-spec-backend';
+import type { RegisteredSpec, StoredSpec } from '@runonflux/flux-spec-backend';
 import {
   api,
   appLocations,
@@ -45,7 +47,6 @@ import {
   waitForApp,
   type CheckOwner,
   type PublishedSpec,
-  type SpecDocument,
 } from '@runonflux/flux-apps-sdk';
 import { ownerSigner, signersFromConfig, type Config } from './config.js';
 import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT_V8, specFormatV9 } from './docs.js';
@@ -256,7 +257,7 @@ function requireOwner(config: Config) {
  * sealed spec has none, so a private app's come from its opened spec.
  */
 function summarizeSpec(
-  spec: DomainSpec,
+  spec: DomainSpec | StoredSpec,
   termSeconds: number,
   isPrivate: boolean,
   components: DomainComponent[] = componentList(spec),
@@ -1498,10 +1499,10 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         if (existing.owner !== owner)
           throw new Error(`${name} is owned by ${existing.owner}, not by ${owner}.`);
         const registered = registeredSpec(existing, config.chain);
-        const current = registered.isEncrypted
-          ? await privateSpec(config, existing)
-          : registered.spec;
-        const cancellation = current.cancellation().toCanonical() as unknown as SpecDocument;
+        const stored = registered.spec;
+        const current =
+          stored instanceof SealedSpecBase ? await privateSpec(config, existing) : stored;
+        const cancellation = current.cancellation().toCanonical();
         const log: string[] = [];
         const prepared = await plan(config, signersFromConfig(config), cancellation, {
           private: registered.isEncrypted,

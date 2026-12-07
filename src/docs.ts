@@ -1,6 +1,6 @@
 /** Guide texts served as MCP resources so a host can load them into context. */
 
-import { FluxAppSpecV9, SpecConstraintsV9 } from '@runonflux/flux-spec';
+import { BANNED_HOST_PORTS, FluxAppSpecV9, PREMIUM_HOST_PORTS } from '@runonflux/flux-spec';
 
 export const OVERVIEW = `# Flux Cloud, for agents
 
@@ -159,15 +159,17 @@ export const GOTCHAS = `# Things that are easy to get wrong on Flux
 /** A JSON Schema node, as far as the guide reads it. */
 interface SchemaNode {
   $ref?: string;
-  type?: string | string[];
+  type?: string | readonly string[];
   const?: unknown;
-  enum?: unknown[];
-  oneOf?: SchemaNode[];
+  enum?: readonly unknown[];
+  oneOf?: readonly SchemaNode[];
   default?: unknown;
   description?: string;
-  required?: string[];
+  required?: readonly string[];
   properties?: Record<string, SchemaNode>;
   'x-secret'?: boolean;
+  /** The schema's other keywords, which the guide does not read. */
+  [keyword: string]: unknown;
 }
 
 /** A node's type in a few words: its `$ref`'s name, its constant, its choices or its JSON type. */
@@ -175,8 +177,8 @@ function typeOf(node: SchemaNode): string {
   if (node.$ref) return node.$ref.replace('#/$defs/', '');
   if (node.const !== undefined) return JSON.stringify(node.const);
   if (node.enum) return node.enum.map((v) => JSON.stringify(v)).join(' | ');
-  if (Array.isArray(node.type)) return node.type.join(' | ');
-  if (node.type) return node.type;
+  if (typeof node.type === 'string') return node.type;
+  if (node.type) return node.type.join(' | ');
   if (node.oneOf) return [...new Set(node.oneOf.map(typeOf))].join(' | ');
   return 'object';
 }
@@ -196,7 +198,7 @@ function section(title: string, node: SchemaNode | undefined): string {
 }
 
 /** Port numbers as the constraints give them: single ports, then inclusive ranges. */
-function portList(ports: { ranges: number[][]; individual: number[] }): string {
+function portList(ports: typeof BANNED_HOST_PORTS | typeof PREMIUM_HOST_PORTS): string {
   return [...ports.individual.map(String), ...ports.ranges.map(([lo, hi]) => `${lo}-${hi}`)].join(
     ', ',
   );
@@ -208,9 +210,7 @@ function portList(ports: { ranges: number[][]; individual: number[] }): string {
  * and the host ports the network refuses or bills extra.
  */
 export function specFormatV9(): string {
-  const schema = FluxAppSpecV9.submissionSchema as SchemaNode & {
-    $defs: Record<string, SchemaNode>;
-  };
+  const schema: SchemaNode & { $defs: Record<string, SchemaNode> } = FluxAppSpecV9.submissionSchema;
   const defs = schema.$defs;
   return [
     '# Flux v9 application specification\n\n' +
@@ -228,8 +228,8 @@ export function specFormatV9(): string {
     section('A port (`ports.<name>`)', defs.portEntry),
     section('A load balancer (`loadBalancing.<port name>`)', defs.loadBalancingEntry),
     '## Host ports\n\n' +
-      `Refused: ${portList(SpecConstraintsV9.bannedPorts)}.\n\n` +
-      `Billed extra: ${portList(SpecConstraintsV9.premiumPorts)}.\n`,
+      `Refused: ${portList(BANNED_HOST_PORTS)}.\n\n` +
+      `Billed extra: ${portList(PREMIUM_HOST_PORTS)}.\n`,
   ]
     .filter(Boolean)
     .join('\n');

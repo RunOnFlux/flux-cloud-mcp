@@ -7,8 +7,8 @@ import {
   privateDecrypt,
   type KeyObject,
 } from 'node:crypto';
-import { OpenedSpec, ValidationPurpose } from '@runonflux/flux-spec';
-import { EnterpriseSealProvider } from '@runonflux/flux-spec-crypto';
+import { ValidationPurpose } from '@runonflux/flux-spec';
+import { RsaWrapProvider } from '@runonflux/flux-spec-crypto';
 import {
   MAINNET,
   buildSpecification,
@@ -77,7 +77,7 @@ test("a private app's cancellation is a sealed update the node opens", async () 
   // The private door takes no `enterprise`: the spec is the owner's cleartext.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { enterprise, ...document } = doc;
-  const opened = OpenedSpec.fromSubmission(document, {
+  const opened = versionClass(document.version).fromPrivateSubmission(document, {
     purpose: ValidationPurpose.REGISTRATION,
     chain: MAINNET,
     height: START.height,
@@ -89,10 +89,12 @@ test("a private app's cancellation is a sealed update the node opens", async () 
   const cancellation = opened.cancellation();
   // What flux_cancel_app hands flux-cloud's plan, sealed as its message seals it.
   const sealed = (
-    await OpenedSpec.fromSubmission(cancellation.toCanonical()!, {
-      purpose: ValidationPurpose.REGISTRATION,
-      chain: MAINNET,
-    }).seal(await EnterpriseSealProvider.fromPublicKey(pem))
+    await versionClass(8)
+      .fromPrivateSubmission(cancellation.toCanonical(), {
+        purpose: ValidationPurpose.REGISTRATION,
+        chain: MAINNET,
+      })
+      .seal(await RsaWrapProvider.fromPublicKey(pem))
   ).serialize() as unknown as AppSpec;
   assert.ok(sealed.expire < doc.expire);
   assert.equal(sealed.expire, (cancellation.toCanonical() as unknown as AppSpec).expire);

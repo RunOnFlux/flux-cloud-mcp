@@ -260,6 +260,9 @@ async function fakeNode(
       verified.push(body!);
       return reply(body!.enterprise ? body : reformat(signedForm(body!, MAINNET)));
     }
+    // The owner of the app's latest registration, whose node key wraps the view key.
+    if (published && url === `/apps/apporiginalowner/${published.name}`)
+      return reply(published.owner);
     if (published && url === `/apps/appspecifications/${published.name}/true`) {
       const aesKey = unwrap(Buffer.from(String(req.headers['enterprise-key']), 'base64'));
       return reply({
