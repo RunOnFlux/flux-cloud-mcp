@@ -16,6 +16,7 @@
 import { Chain } from '@runonflux/flux-spec';
 import {
   MAINNET_ENDPOINTS,
+  MAINNET_PRICE_SOURCES,
   ownerSignerFromWif,
   paymentSignerFromWif,
   type FluxAppsSettings,
@@ -23,8 +24,13 @@ import {
   type Signers,
 } from '@runonflux/flux-apps-sdk';
 
-/** flux-cloud's settings, and the two keys this server signs with. */
+/**
+ * flux-cloud's settings; the stats and rates services this server shows USD
+ * prices and balances from; and the two keys it signs with.
+ */
 export interface Config extends FluxAppsSettings {
+  statsUrl: string;
+  ratesUrl: string;
   ownerWif: string | undefined;
   payerWif: string | undefined;
 }
@@ -45,8 +51,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     apiUrl: (optional(env.FLUX_API_URL) ?? MAINNET_ENDPOINTS.apiUrl).replace(/\/$/, ''),
     nodeUrl: optional(env.FLUX_NODE_URL)?.replace(/\/$/, ''),
     explorerUrls: explorers && explorers.length ? explorers : [...MAINNET_ENDPOINTS.explorerUrls],
-    statsUrl: (optional(env.FLUX_STATS_URL) ?? MAINNET_ENDPOINTS.statsUrl).replace(/\/$/, ''),
-    ratesUrl: (optional(env.FLUX_RATES_URL) ?? MAINNET_ENDPOINTS.ratesUrl).replace(/\/$/, ''),
+    statsUrl: (optional(env.FLUX_STATS_URL) ?? MAINNET_PRICE_SOURCES.statsUrl).replace(/\/$/, ''),
+    ratesUrl: (optional(env.FLUX_RATES_URL) ?? MAINNET_PRICE_SOURCES.ratesUrl).replace(/\/$/, ''),
     requestTimeoutMs: Number(optional(env.FLUX_REQUEST_TIMEOUT_MS) ?? 60000),
     chain: Chain.named(optional(env.FLUX_CHAIN) ?? 'main'),
   };
