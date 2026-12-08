@@ -1090,19 +1090,26 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       description:
         'Validates the specification on a node, quotes it, and with confirm=true signs it with the Flux ID, broadcasts ' +
         'it and pays the quoted FLUX from the payment address. Without confirm it only returns the plan (price, balance, ' +
-        'warnings) and spends nothing. Registers a new name or updates an existing app of the same owner. Then call ' +
-        'flux_wait_for_app with the returned txid.',
+        'warnings) and spends nothing. Registers a new name or updates an existing app of the same owner. An update ' +
+        "keeps the app's current end date, so a change that buys nothing is free and the network pays it; with " +
+        "renew=true it buys the spec's term from now instead. Then call flux_wait_for_app with the returned txid.",
       inputSchema: {
         spec: SpecSchema,
         private: PrivateSchema,
         enterprise: EnterpriseSchema,
+        renew: z
+          .boolean()
+          .default(false)
+          .describe(
+            "For an update: true buys the spec's term from now; false keeps the app's current end date. A new app always buys its spec's term.",
+          ),
         confirm: z
           .boolean()
           .default(false)
           .describe('Set true to actually sign, broadcast and pay.'),
       },
     },
-    async ({ spec, private: privateV9, enterprise, confirm }, config) => {
+    async ({ spec, private: privateV9, enterprise, renew, confirm }, config) => {
       const log: string[] = [];
       try {
         const start = await termStart(config);
@@ -1121,6 +1128,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         );
         const prepared = await plan(config, signersFromConfig(config), cleartext, {
           private: isPrivate,
+          extend: renew,
           log: (m) => log.push(m),
         });
         const warnings = [...durabilityWarnings(prepared.spec), ...prepared.warnings];
@@ -1511,8 +1519,10 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           stored instanceof SealedSpecBase ? await privateSpec(config, existing) : stored;
         const cancellation = current.cancellation().toCanonical();
         const log: string[] = [];
+        // A cancellation buys the shortest term there is, from now: it sets a new term.
         const prepared = await plan(config, signersFromConfig(config), cancellation, {
           private: registered.isEncrypted,
+          extend: true,
           log: (m) => log.push(m),
         });
         if (!confirm)

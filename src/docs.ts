@@ -31,7 +31,9 @@ server's environment. \`flux_generate_keys\` creates a fresh pair.
    where instances run. Acceptance takes a few minutes; images then pull.
 
 An existing app of the same owner is **updated** by the same call: the new
-spec replaces the old, and the network credits the unused part of the old term.
+spec replaces the old and keeps the app's current end date, so a change that
+buys nothing is free and the network pays it. With \`renew: true\` the update
+buys the spec's term from now instead, crediting the unused part of the old one.
 To stop an app early, \`flux_cancel_app\` sends the update its specification
 names as its cancellation: the shortest term the network sells.
 
@@ -150,8 +152,9 @@ export const GOTCHAS = `# Things that are easy to get wrong on Flux
   cannot share a node; pick unusual ports, as \`flux_build_spec\` does for v8.
 - **Non-streamed HTTP through the shared domain times out at 25 s.** Long
   requests must stream or use the direct \`ip:port\`.
-- **Updates cost the difference.** The network credits the unused part of the
-  previous term; a mid-term update with the same resources is nearly free.
+- **An update keeps the end date unless it renews.** One with the same
+  resources is free; with \`renew: true\` it buys a new term, less the unused
+  part of the old one.
 - **Enterprise apps need ArcaneOS nodes.** Only they can decrypt and validate
   a private spec; this server selects one automatically.
 `;

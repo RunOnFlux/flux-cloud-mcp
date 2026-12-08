@@ -446,6 +446,27 @@ test('the deploy tool pays the network address with the message hash last, and w
   }
 });
 
+test("the deploy tool keeps an updated app's end date, and buys the spec's term when asked to renew", async () => {
+  const term = (app() as { expire: number }).expire;
+  const published = { ...app(), hash: 'a'.repeat(64), height: HEIGHT - 1000 } as PublishedSpec;
+  for (const [renew, expire] of [
+    [false, term - 1000],
+    [true, term],
+  ] as const) {
+    const node = await fakeNode(published);
+    try {
+      const { isError, body } = await callTool(configFor(node.base), 'flux_deploy_app', {
+        spec: app(),
+        renew,
+      });
+      assert.equal(isError, false, JSON.stringify(body));
+      assert.equal((node.verified[0] as { expire?: number }).expire, expire, `renew ${renew}`);
+    } finally {
+      await node.close();
+    }
+  }
+});
+
 test('the deploy tool lists each problem flux-spec finds in a specification', async () => {
   const node = await fakeNode(null);
   try {
