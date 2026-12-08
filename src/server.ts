@@ -1157,7 +1157,10 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           executed: true,
           result,
           urls: urlsFor(prepared.cleartext.name, componentList(prepared.spec), []),
-          next: `Call flux_wait_for_app with name "${result.name}" and txid "${result.txid}". Acceptance usually takes 2-10 minutes.`,
+          next:
+            result.txid === null
+              ? `A free update: the network pays it. Call flux_wait_for_app with name "${result.name}". Acceptance usually takes 2-10 minutes.`
+              : `Call flux_wait_for_app with name "${result.name}" and txid "${result.txid}". Acceptance usually takes 2-10 minutes.`,
           log,
         });
       } catch (error) {
