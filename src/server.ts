@@ -36,6 +36,7 @@ import {
   identityFromWif,
   instanceEndpoint,
   openPublishedSpec,
+  paymentSignerFromWif,
   pickInstance,
   plan,
   pricesInForce,
@@ -765,13 +766,15 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     async (_args, config) => {
       try {
         const owner = config.ownerWif ? identityFromWif(config.ownerWif) : undefined;
-        const payer = config.payerWif ? identityFromWif(config.payerWif) : undefined;
+        const paymentAddress = config.payerWif
+          ? paymentSignerFromWif(config.payerWif, config.chain).address
+          : undefined;
         let balance:
           { totalFlux: number; spendableFlux: number; spendableUsd: number | null } | undefined;
         let rate: number | null = null;
-        if (payer) {
+        if (paymentAddress) {
           const [bal, r] = await Promise.all([
-            explorer(config).balance(payer.fluxAddress),
+            explorer(config).balance(paymentAddress),
             fetchFluxUsdRate(config.ratesUrl).catch(() => null),
           ]);
           rate = r;
@@ -783,20 +786,20 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         }
         return ok({
           fluxId: owner?.zelid ?? null,
-          paymentAddress: payer?.fluxAddress ?? null,
+          paymentAddress: paymentAddress ?? null,
           balance: balance ?? null,
           fluxUsdRate: rate,
-          configured: { ownerKey: Boolean(owner), paymentKey: Boolean(payer) },
-          ...(owner && payer
+          configured: { ownerKey: Boolean(owner), paymentKey: Boolean(paymentAddress) },
+          ...(owner && paymentAddress
             ? {}
             : {
                 setup: hosted
                   ? 'No keys were passed. Run flux_generate_keys once, then pass fluxIdPrivateKey and paymentPrivateKey to tools that need them.'
                   : 'Set FLUX_ID_PRIVATE_KEY (owner) and FLUX_PAYMENT_PRIVATE_KEY (payer) in the MCP server environment, or run flux_generate_keys.',
               }),
-          ...(payer && balance && balance.spendableFlux === 0
+          ...(paymentAddress && balance && balance.spendableFlux === 0
             ? {
-                fund: `Send FLUX to ${payer.fluxAddress} before deploying. Exchanges and wallets like SSP, Zelcore and Kucoin support FLUX.`,
+                fund: `Send FLUX to ${paymentAddress} before deploying. Exchanges and wallets like SSP, Zelcore and Kucoin support FLUX.`,
               }
             : {}),
         });
@@ -817,23 +820,24 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         'FLUX_PAYMENT_PRIVATE_KEY, then restart the server. Nothing is stored or sent anywhere by this tool.',
       inputSchema: {},
     },
-    async (_args, _config) => {
+    async (_args, config) => {
       const owner = generateIdentity();
       const payer = generateIdentity();
+      const paymentAddress = paymentSignerFromWif(payer.wif, config.chain).address;
       return ok({
         fluxId: { address: owner.zelid, privateKeyWif: owner.wif },
-        payment: { address: payer.fluxAddress, privateKeyWif: payer.wif },
+        payment: { address: paymentAddress, privateKeyWif: payer.wif },
         env: { FLUX_ID_PRIVATE_KEY: owner.wif, FLUX_PAYMENT_PRIVATE_KEY: payer.wif },
         next: hosted
           ? [
               'Show both private keys to the user and tell them to save them; they cannot be recovered.',
               'Pass them as fluxIdPrivateKey and paymentPrivateKey in later tool calls.',
-              `The user funds ${payer.fluxAddress} with only the FLUX needed for their deployments.`,
+              `The user funds ${paymentAddress} with only the FLUX needed for their deployments.`,
             ]
           : [
               'Save both private keys somewhere safe; they cannot be recovered.',
               'Put the env values into the MCP server configuration and restart it.',
-              `Send FLUX to ${payer.fluxAddress} to fund deployments.`,
+              `Send FLUX to ${paymentAddress} to fund deployments.`,
             ],
       });
     },

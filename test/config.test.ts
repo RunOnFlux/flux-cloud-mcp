@@ -23,3 +23,19 @@ test('the signers are the configured keys, and a missing key is named', () => {
   );
   assert.throws(() => signersFromConfig(loadConfig({})), /FLUX_ID_PRIVATE_KEY is not configured/);
 });
+
+test('the payment signer pays in the configured chain’s address format', () => {
+  const owner = generateIdentity();
+  const payer = generateIdentity();
+  const signers = signersFromConfig(
+    loadConfig({
+      FLUX_CHAIN: 'labnet',
+      FLUX_API_URL: 'http://127.0.0.1:1',
+      FLUX_EXPLORER_URLS: 'http://127.0.0.1:1',
+      FLUX_ID_PRIVATE_KEY: owner.wif,
+      FLUX_PAYMENT_PRIVATE_KEY: payer.wif,
+    }),
+  );
+  assert.equal(signers.owner.fluxId, owner.zelid);
+  assert.match(signers.payer.address, /^tm/);
+});

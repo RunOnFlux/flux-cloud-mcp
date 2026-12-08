@@ -75,5 +75,8 @@ export function signersFromConfig(config: Config): Signers {
       'FLUX_PAYMENT_PRIVATE_KEY is not configured. Run flux_generate_keys, or set it to the WIF of a funded Flux address.',
     );
   }
-  return { owner: ownerSigner(config.ownerWif), payer: paymentSignerFromWif(config.payerWif) };
+  return {
+    owner: ownerSigner(config.ownerWif),
+    payer: paymentSignerFromWif(config.payerWif, config.chain),
+  };
 }

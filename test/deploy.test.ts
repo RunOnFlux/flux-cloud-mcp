@@ -18,7 +18,7 @@ import { computeMessageHash, computeMessageHashV2 } from '@runonflux/flux-spec-b
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { loadConfig, type Config } from '../src/config.js';
-import { generateIdentity } from '@runonflux/flux-apps-sdk';
+import { generateIdentity, paymentSignerFromWif } from '@runonflux/flux-apps-sdk';
 import { createServer } from '../src/server.js';
 import { MAINNET, buildSpecification, signedForm, registeredSpec } from '../src/spec.js';
 
@@ -332,6 +332,21 @@ async function callTool(config: Config, name: string, args: Record<string, unkno
   await client.close();
   return { isError: result.isError === true, body: JSON.parse(result.content[0]!.text) };
 }
+
+test('generated keys name the payment address the configured chain pays from', async () => {
+  const config = loadConfig({
+    FLUX_CHAIN: 'labnet',
+    FLUX_API_URL: 'http://127.0.0.1:1',
+    FLUX_EXPLORER_URLS: 'http://127.0.0.1:1',
+  });
+  const { isError, body } = await callTool(config, 'flux_generate_keys', {});
+  assert.equal(isError, false);
+  assert.match(body.payment.address, /^tm/);
+  assert.equal(
+    paymentSignerFromWif(body.payment.privateKeyWif, config.chain).address,
+    body.payment.address,
+  );
+});
 
 test('cancelling a public app submits the cancellation its specification names', async () => {
   const published: PublishedSpec = { ...app(), hash: 'a'.repeat(64), height: HEIGHT };
