@@ -325,10 +325,10 @@
   resolved "https://registry.yarnpkg.com/@runonflux/flux-region-map/-/flux-region-map-1.3.1.tgz#5cff659b36f0a7c3bf1120a7f51f1e1b4f6dbcdc"
   integrity sha512-vPQDYKj9u03bXOjt+JzxdRjRlldJzX1zLZaIihW2wy8WfHgnHZQ3kboogqsEt3eQn0PKc1mJnTSIDo594y8eFw==
 
-"@runonflux/flux-spec-backend@^3.0.0":
-  version "3.0.0"
-  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec-backend/-/flux-spec-backend-3.0.0.tgz#17c66aafd662150037dc2327b75f7d064fb93f95"
-  integrity sha512-DY8EhaeBo76I/TUWCbZ0uv+tc5p407huTUg5Ux9ku+CpAbUDB1KeWEv3kaf0C9dj64uawnTBBfFxkQ6TcrP59A==
+"@runonflux/flux-spec-backend@^3.0.0", "@runonflux/flux-spec-backend@^3.0.1":
+  version "3.0.1"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec-backend/-/flux-spec-backend-3.0.1.tgz#0609c19f302635765fdb5f4c1a8f3225d61ba41c"
+  integrity sha512-qtLBVUlu1EpzdVbygr1ifDGP7UHDTdKv6nOLG+1qDZ8ebQS2U7qB2yPAJn7bLGvKC1U3JtVJabHOzi/qGyj0Yg==
   dependencies:
     "@noble/hashes" "^2.2.0"
     "@noble/secp256k1" "^3.1.0"
@@ -354,10 +354,10 @@
     "@runonflux/flux-spec" "^3.0.0"
     ajv "^8.18.0"
 
-"@runonflux/flux-spec@^3.0.0", "@runonflux/flux-spec@^3.0.1":
-  version "3.0.1"
-  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec/-/flux-spec-3.0.1.tgz#4c17bbe3ebd2400468db3601efa2f1bcd7998394"
-  integrity sha512-rRTPWib52G+B09+izzzuakmm8FTwFpLpakfUjSbke53kIcWkFT42veXq8kzaTx3DO9JXrSaKhMP8c4jCCjsJhg==
+"@runonflux/flux-spec@^3.0.0", "@runonflux/flux-spec@^3.0.2":
+  version "3.0.2"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec/-/flux-spec-3.0.2.tgz#a09d8d3646ec9390932b17687cf8d4eec199a5f0"
+  integrity sha512-aowlIYyICTe879tqfwa785SyZ9Lmfg0y45yYylCpthQ8KJ5rODfHvxsbqXy8g5pjauRlBj3v00DkFKwOoI38RA==
   dependencies:
     "@noble/curves" "^2.2.0"
     "@noble/hashes" "^2.2.0"
