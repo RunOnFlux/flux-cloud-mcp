@@ -376,6 +376,40 @@ test('cancelling a public app submits the cancellation its specification names',
   }
 });
 
+test("a transfer plans an update naming the new owner, keeping the spec; another owner's app is refused", async () => {
+  const published: PublishedSpec = { ...app(), hash: 'f'.repeat(64), height: HEIGHT };
+  const node = await fakeNode(published);
+  const next = generateIdentity();
+  try {
+    const { isError, body } = await callTool(configFor(node.base), 'flux_transfer_app', {
+      name: 'vault',
+      newOwner: next.zelid,
+    });
+    assert.equal(isError, false, JSON.stringify(body));
+    assert.equal(body.executed, false);
+    assert.equal(body.from, OWNER.zelid);
+    assert.equal(body.to, next.zelid);
+    const [submitted] = node.verified;
+    assert.equal(submitted!.owner, next.zelid);
+    assert.deepEqual(submitted!.compose, published.compose);
+    assert.equal(submitted!.expire, published.expire);
+  } finally {
+    await node.close();
+  }
+  const theirs = await fakeNode({ ...published, owner: next.zelid });
+  try {
+    const { isError, body } = await callTool(configFor(theirs.base), 'flux_transfer_app', {
+      name: 'vault',
+      newOwner: generateIdentity().zelid,
+    });
+    assert.equal(isError, true);
+    assert.match(body.error, new RegExp(`vault is owned by ${next.zelid}`));
+    assert.deepEqual(theirs.verified, []);
+  } finally {
+    await theirs.close();
+  }
+});
+
 test('cancelling a private app reads it as its owner and seals the cancellation to the node key', async () => {
   const cleartext = app();
   const published: PublishedSpec = {

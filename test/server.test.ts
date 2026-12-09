@@ -13,6 +13,7 @@ const SPENDING_OR_CHANGING = [
   'flux_change_app_files',
   'flux_backup_app',
   'flux_restore_app',
+  'flux_transfer_app',
 ];
 
 async function listTools(hosted: boolean) {
@@ -28,7 +29,7 @@ async function listTools(hosted: boolean) {
 for (const hosted of [false, true]) {
   test(`every tool says whether it is read-only or changes apps (${hosted ? 'hosted' : 'local'})`, async () => {
     const tools = await listTools(hosted);
-    assert.equal(tools.length, 24);
+    assert.equal(tools.length, 25);
     for (const tool of tools) {
       const changes = SPENDING_OR_CHANGING.includes(tool.name);
       assert.equal(tool.annotations?.readOnlyHint, !changes, tool.name);

@@ -106,6 +106,7 @@ Keys are optional. Without them every read-only tool works, and
 | `flux_change_app_files`   | Write, mkdir, rename, move or remove in a component's volume (owner only)                                               | no             |
 | `flux_backup_app`         | Back up components on a node; list, download or remove backups (owner only)                                             | no             |
 | `flux_restore_app`        | Restore components from the node's backup, a URL or an upload (owner only)                                              | no             |
+| `flux_transfer_app`       | Hand an app to another Flux ID, keeping its spec and end date                                                           | with `confirm` |
 | `flux_cancel_app`         | End an app early by shortening its term                                                                                 | with `confirm` |
 | `flux_get_network_info`   | Node counts, height, FLUX/USD, deployment address                                                                       | no             |
 

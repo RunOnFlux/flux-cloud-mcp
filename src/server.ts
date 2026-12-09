@@ -2176,6 +2176,66 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
   );
 
   tool(
+    'flux_transfer_app',
+    {
+      title: 'Hand an app to another Flux ID',
+      annotations: CHANGES_APPS,
+      description:
+        'Updates the app so that newOwner owns it, keeping its specification and end date. The configured owner key ' +
+        'signs; once the network accepts the update only newOwner can update or cancel the app, and each node lets ' +
+        'newOwner control its instance once it has applied the update, within minutes. A private app is resealed ' +
+        'for the new owner. With confirm=true this signs and pays the update (usually free); without it, returns ' +
+        'the plan.',
+      inputSchema: {
+        name: z.string(),
+        newOwner: z.string().describe('The Flux ID that will own the app.'),
+        confirm: z.boolean().default(false),
+      },
+    },
+    async ({ name, newOwner, confirm }, config) => {
+      try {
+        const existing = await publishedSpec(api(config), name);
+        if (!existing) throw new Error(`${name} is not registered.`);
+        const owner = ownerOf(config);
+        if (existing.owner !== owner)
+          throw new Error(`${name} is owned by ${existing.owner}, not by ${owner}.`);
+        const registered = registeredSpec(existing, config.chain);
+        const stored = registered.spec;
+        const current =
+          stored instanceof SealedSpecBase ? await privateSpec(config, existing) : stored;
+        const log: string[] = [];
+        const prepared = await plan(config, signersFromConfig(config), current.toCanonical(), {
+          private: registered.isEncrypted,
+          extend: false,
+          transferTo: newOwner,
+          log: (m) => log.push(m),
+        });
+        const summary = {
+          from: owner,
+          to: newOwner,
+          expiresAt: registered.expiresAt(),
+          price: describeQuote(prepared.quote),
+          funded: prepared.funded,
+        };
+        if (!confirm)
+          return ok({ executed: false, ...summary, next: 'Call again with confirm=true.' });
+        const result = await execute(config, signersFromConfig(config), prepared, (m) =>
+          log.push(m),
+        );
+        return ok({
+          executed: true,
+          ...summary,
+          result,
+          next: `Once accepted, ${newOwner} owns ${name}. Verify with flux_get_app "${name}".`,
+          log,
+        });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  tool(
     'flux_cancel_app',
     {
       title: 'Cancel an app (stop it and stop paying)',

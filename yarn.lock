@@ -309,10 +309,10 @@
   resolved "https://registry.yarnpkg.com/@noble/secp256k1/-/secp256k1-3.2.0.tgz#66d1f7857a223ef1416f4de988278a39aa57e816"
   integrity sha512-Z3ZAWOTxJ0EuTuZTi7Y69iK7GgrLHh8sgm45lVDhg/b3Nk1TpAiKhick2KkZisHuupeepSkyIydN/J459SdX1w==
 
-"@runonflux/flux-apps-sdk@^0.5.0":
-  version "0.5.0"
-  resolved "https://registry.yarnpkg.com/@runonflux/flux-apps-sdk/-/flux-apps-sdk-0.5.0.tgz#00925ac6a20665b092c156e04279411dfad03a19"
-  integrity sha512-l8HC3VzkxYkxijTyOeNBgfEp7HxebVPR7pixoxg9W+W32M76K8OodtmSPQWVBItqXOYtUk4e19kJaAwwVOfmOQ==
+"@runonflux/flux-apps-sdk@^0.6.0":
+  version "0.6.0"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-apps-sdk/-/flux-apps-sdk-0.6.0.tgz#26e6d4d0d2e4c3bd4a048c6a7add80003356290b"
+  integrity sha512-Gq7BlHWxrzVMRnHeJaMXnNDm3ewRa6hYo38b2SrdFsyB69+ox1CYyqm1B2GlfB0AjlQrAlFIDvE5OW/YXCcl0g==
   dependencies:
     "@runonflux/flux-spec" "^3.0.0"
     "@runonflux/flux-spec-backend" "^3.0.0"
