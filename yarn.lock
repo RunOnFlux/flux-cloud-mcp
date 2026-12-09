@@ -354,10 +354,10 @@
     "@runonflux/flux-spec" "^3.0.0"
     ajv "^8.18.0"
 
-"@runonflux/flux-spec@^3.0.0":
-  version "3.0.0"
-  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec/-/flux-spec-3.0.0.tgz#a6ad2e266315798867ec6dfbaf41f41c5249eadc"
-  integrity sha512-PfA30Ubka3OqCEFHGmkOq1qPIwR+rqHpowHfEomLsa7uvw6Ulgw8p4sO3fLjhoMx1ebrcANP9+M+JEOdBgX0EQ==
+"@runonflux/flux-spec@^3.0.0", "@runonflux/flux-spec@^3.0.1":
+  version "3.0.1"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec/-/flux-spec-3.0.1.tgz#4c17bbe3ebd2400468db3601efa2f1bcd7998394"
+  integrity sha512-rRTPWib52G+B09+izzzuakmm8FTwFpLpakfUjSbke53kIcWkFT42veXq8kzaTx3DO9JXrSaKhMP8c4jCCjsJhg==
   dependencies:
     "@noble/curves" "^2.2.0"
     "@noble/hashes" "^2.2.0"

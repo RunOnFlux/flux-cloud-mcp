@@ -6,7 +6,8 @@
  *   FLUX_ID_PRIVATE_KEY       WIF of the Flux ID (ZelID). It is the app owner:
  *                             it signs registration messages and API sessions.
  *                             It never holds funds.
- *   FLUX_PAYMENT_PRIVATE_KEY  WIF of a Flux transparent address (t1...). It
+ *   FLUX_PAYMENT_PRIVATE_KEY  WIF of a transparent address on the configured
+ *                             chain (t1... on mainnet, tm... on labnet). It
  *                             holds FLUX and pays deployment fees on-chain.
  *
  * Both are optional: without them every read-only tool still works, and the
@@ -25,7 +26,7 @@ import {
 } from '@runonflux/flux-apps-sdk';
 
 /**
- * flux-cloud's settings; the stats and rates services this server shows USD
+ * flux-apps-sdk's settings; the stats and rates services this server shows USD
  * prices and balances from; and the two keys it signs with.
  */
 export interface Config extends FluxAppsSettings {
