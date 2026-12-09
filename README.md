@@ -187,6 +187,8 @@ public instance is in `deploy/cloudmcp.json`.
 | `FLUX_EXPLORER_URLS`       | `explorer.runonflux.io,flux-explorer.sspwallet.io` | Insight explorers for UTXOs and broadcast     |
 | `FLUX_STATS_URL`           | `https://stats.runonflux.io`                       | USD rate card                                 |
 | `FLUX_RATES_URL`           | `https://viprates.runonflux.io`                    | FLUX market rate                              |
+| `FLUX_CHAIN`               | `main`                                             | The chain: `main` or `labnet`                 |
+| `FLUX_APP_DOMAIN`          | `app.runonflux.io` on `main`, none elsewhere       | The network's shared app domain               |
 
 ## Security notes
 

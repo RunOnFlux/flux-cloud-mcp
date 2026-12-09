@@ -24,6 +24,15 @@ test('the signers are the configured keys, and a missing key is named', () => {
   assert.throws(() => signersFromConfig(loadConfig({})), /FLUX_ID_PRIVATE_KEY is not configured/);
 });
 
+test('the shared app domain is mainnet’s on main, none on labnet, and the setting overrides either', () => {
+  assert.equal(loadConfig({}).appDomain, 'app.runonflux.io');
+  assert.equal(loadConfig({ FLUX_CHAIN: 'labnet' }).appDomain, undefined);
+  assert.equal(
+    loadConfig({ FLUX_CHAIN: 'labnet', FLUX_APP_DOMAIN: 'apps.example.test' }).appDomain,
+    'apps.example.test',
+  );
+});
+
 test('the payment signer pays in the configured chain’s address format', () => {
   const owner = generateIdentity();
   const payer = generateIdentity();

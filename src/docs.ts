@@ -40,7 +40,7 @@ names as its cancellation: the shortest term the network sells.
 ## Reaching an app
 
 Each instance is reachable at \`http://<node-ip>:<port>\` for every public port
-in the spec. The network also serves \`https://<appname>.app.runonflux.io\`
+in the spec. On mainnet the network also serves \`https://<appname>.app.runonflux.io\`
 (an alias for the first public port) and \`<appname>_<port>.app.runonflux.io\`
 for every public port, load balanced across instances. Custom domains are set per port (a v8
 component's \`domains\`, a v9 component's \`loadBalancing\`) and need a CNAME to

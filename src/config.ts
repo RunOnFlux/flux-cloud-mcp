@@ -32,9 +32,14 @@ import {
 export interface Config extends FluxAppsSettings {
   statsUrl: string;
   ratesUrl: string;
+  /** The network's shared app domain (`<app>.<domain>`); none on a network without one. */
+  appDomain: string | undefined;
   ownerWif: string | undefined;
   payerWif: string | undefined;
 }
+
+/** Mainnet's shared app domain. */
+export const MAINNET_APP_DOMAIN = 'app.runonflux.io';
 
 function optional(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
@@ -42,6 +47,7 @@ function optional(value: string | undefined): string | undefined {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const chain = Chain.named(optional(env.FLUX_CHAIN) ?? 'main');
   const explorers = optional(env.FLUX_EXPLORER_URLS)
     ?.split(',')
     .map((url) => url.trim().replace(/\/$/, ''))
@@ -55,7 +61,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     statsUrl: (optional(env.FLUX_STATS_URL) ?? MAINNET_PRICE_SOURCES.statsUrl).replace(/\/$/, ''),
     ratesUrl: (optional(env.FLUX_RATES_URL) ?? MAINNET_PRICE_SOURCES.ratesUrl).replace(/\/$/, ''),
     requestTimeoutMs: Number(optional(env.FLUX_REQUEST_TIMEOUT_MS) ?? 60000),
-    chain: Chain.named(optional(env.FLUX_CHAIN) ?? 'main'),
+    appDomain:
+      optional(env.FLUX_APP_DOMAIN) ?? (chain === Chain.MAIN ? MAINNET_APP_DOMAIN : undefined),
+    chain,
   };
 }
 

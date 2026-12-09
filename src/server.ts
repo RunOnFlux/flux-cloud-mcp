@@ -289,13 +289,11 @@ function describeQuote(q: {
   flux: number;
   fluxDiscountPercent: number | string;
   months: number;
-  usdPerMonth: number | null;
   fluxUsdRate: number | null;
   source: string;
 }) {
   return {
     priceUsd: q.usd,
-    priceUsdPerMonth: q.usdPerMonth,
     termMonths: q.months,
     payFlux: q.flux,
     payInFluxDiscountPercent: q.fluxDiscountPercent,
@@ -305,11 +303,16 @@ function describeQuote(q: {
   };
 }
 
-function urlsFor(name: string, components: DomainComponent[], locations: Array<{ ip: string }>) {
+function urlsFor(
+  name: string,
+  components: DomainComponent[],
+  locations: Array<{ ip: string }>,
+  appDomain: string | undefined,
+) {
   const lower = name.toLowerCase();
   const ports = components.flatMap((c) => c.hostPorts());
-  const shared = [`https://${lower}.app.runonflux.io`];
-  for (const p of ports) shared.push(`https://${lower}_${p}.app.runonflux.io`);
+  const shared = appDomain ? [`https://${lower}.${appDomain}`] : [];
+  if (appDomain) for (const p of ports) shared.push(`https://${lower}_${p}.${appDomain}`);
   const direct = locations.flatMap((l) => {
     const host = l.ip.split(':')[0];
     return ports.map((p) => `http://${host}:${p}`);
@@ -356,10 +359,11 @@ function probeTcp(host: string, port: number, timeoutMs = 5000): Promise<boolean
  */
 async function gatewayStatus(
   appName: string,
+  appDomain: string,
 ): Promise<{ node: string | null; state: string; detail: string }> {
   let node: string | null;
   try {
-    const cnames = await resolveCname(`${appName.toLowerCase()}.app.runonflux.io`);
+    const cnames = await resolveCname(`${appName.toLowerCase()}.${appDomain}`);
     node = cnames.find((c) => c.startsWith('fdm-')) ?? cnames[0] ?? null;
   } catch {
     return { node: null, state: 'no-dns', detail: 'no DNS record yet for the shared domain' };
@@ -418,8 +422,8 @@ interface DirectProbe {
 }
 
 /**
- * What the probes mean, stated carefully: the shared *.app.runonflux.io
- * domain only serves HTTP over TCP, and answers 503 when no instance accepts a
+ * What the probes mean, stated carefully: the network's shared app domain
+ * (none on a network without one) only serves HTTP over TCP, and answers 503 when no instance accepts a
  * TCP connection on the app port. That is a fault only if the app is meant to
  * be a web service on that port; a UDP game server, a worker with no
  * listener, or a service on another port is healthy and still shows 503.
@@ -429,15 +433,16 @@ async function reachability(
   appPorts: number[],
   isPrivate: boolean,
   locations: Array<{ ip: string }>,
+  appDomain: string | undefined,
   explicitPorts?: number[],
 ) {
   const lower = name.toLowerCase();
   const ports = explicitPorts && explicitPorts.length ? explicitPorts : appPorts;
   const hosts = locations.map((l) => l.ip.split(':')[0] ?? l.ip);
-  const domainUrl = `https://${lower}.app.runonflux.io/`;
+  const domainUrl = appDomain ? `https://${lower}.${appDomain}/` : null;
   const [domain, gateway, direct] = await Promise.all([
-    probeHttp(domainUrl),
-    gatewayStatus(name),
+    domainUrl ? probeHttp(domainUrl) : null,
+    appDomain ? gatewayStatus(name, appDomain) : null,
     Promise.all(
       hosts.flatMap((host) =>
         ports.map(async (port): Promise<DirectProbe> => {
@@ -455,7 +460,9 @@ async function reachability(
   const findings: string[] = [];
   const portsUnknown = isPrivate && !ports.length;
 
-  if (domain.status === 503 && gateway.state !== 'configured') {
+  if (!domain || !gateway) {
+    findings.push('This network has no shared app domain: reach the app at ip:port.');
+  } else if (domain.status === 503 && gateway.state !== 'configured') {
     findings.push(
       `Shared domain answers 503 because the gateway does not route this app: ${gateway.detail}.`,
     );
@@ -497,7 +504,7 @@ async function reachability(
     );
   }
   return {
-    domain: { url: domainUrl, status: domain.status, error: domain.error },
+    domain: domain && { url: domainUrl, status: domain.status, error: domain.error },
     gateway,
     direct,
     findings,
@@ -1164,7 +1171,12 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           ...summary,
           executed: true,
           result,
-          urls: urlsFor(prepared.cleartext.name, componentList(prepared.spec), []),
+          urls: urlsFor(
+            prepared.cleartext.name,
+            componentList(prepared.spec),
+            [],
+            config.appDomain,
+          ),
           next:
             result.txid === null
               ? `A free update: the network pays it. Call flux_wait_for_app with name "${result.name}". Acceptance usually takes 2-10 minutes.`
@@ -1231,7 +1243,12 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             nodes: result.instances.map((l) => l.ip),
           },
           urls: accepted
-            ? urlsFor(accepted.name, componentList(accepted.spec), result.instances)
+            ? urlsFor(
+                accepted.name,
+                componentList(accepted.spec),
+                result.instances,
+                config.appDomain,
+              )
             : null,
           next: result.done ? 'Deployed.' : 'Call again to keep waiting.',
         });
@@ -1296,12 +1313,13 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             wanted: registered.spec.instances,
             nodes: locations.map((l) => ({ ip: l.ip, since: l.runningSince ?? null })),
           },
-          urls: urlsFor(registered.name, discovered.components, locations),
+          urls: urlsFor(registered.name, discovered.components, locations, config.appDomain),
           reachability: await reachability(
             registered.name,
             discovered.components.flatMap((c) => c.hostPorts()),
             registered.isEncrypted,
             locations,
+            config.appDomain,
             ports,
           ),
           spec: doc,
@@ -1343,7 +1361,9 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           .filter((app) => !needle || app.name.toLowerCase().includes(needle))
           .map((app) => {
             const instances = { running: running.get(app.name) ?? 0, wanted: app.instances };
-            const url = `https://${app.name.toLowerCase()}.app.runonflux.io`;
+            const url = config.appDomain
+              ? `https://${app.name.toLowerCase()}.${config.appDomain}`
+              : null;
             let registered: RegisteredSpec;
             try {
               registered = registeredSpec(app, config.chain);
@@ -1508,7 +1528,8 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     },
     async ({ name, confirm }, config) => {
       try {
-        const existing = await publishedSpec(api(config), name);
+        const lb = api(config);
+        const [existing, tip] = await Promise.all([publishedSpec(lb, name), chainTip(lb)]);
         if (!existing) throw new Error(`${name} is not registered.`);
         const owner = ownerOf(config);
         if (existing.owner !== owner)
@@ -1517,7 +1538,8 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const stored = registered.spec;
         const current =
           stored instanceof SealedSpecBase ? await privateSpec(config, existing) : stored;
-        const cancellation = current.cancellation().toCanonical();
+        const cancelled = current.cancellation();
+        const cancellation = cancelled.toCanonical();
         const log: string[] = [];
         // A cancellation buys the shortest term there is, from now: it sets a new term.
         const prepared = await plan(config, signersFromConfig(config), cancellation, {
@@ -1530,6 +1552,18 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             executed: false,
             price: describeQuote(prepared.quote),
             funded: prepared.funded,
+            term: {
+              now: {
+                expiresAt: registered.expiresAt(),
+                daysLeft: Number(
+                  (registered.remainingSeconds(tip.time, tip.height) / 86400).toFixed(1),
+                ),
+              },
+              afterCancel: {
+                expiresAt: cancelled.expiresAt({ registeredAt: tip.height, height: tip.height }),
+                note: 'Counted from the block that accepts the cancellation; this is the end if it is accepted now.',
+              },
+            },
             next: 'Call again with confirm=true.',
           });
         const result = await execute(config, signersFromConfig(config), prepared, (m) =>

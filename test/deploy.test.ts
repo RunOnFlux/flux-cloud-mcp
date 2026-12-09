@@ -363,6 +363,14 @@ test('cancelling a public app submits the cancellation its specification names',
     assert.ok(expected.expire < published.expire);
     assert.equal(submitted!.expire, expected.expire);
     assert.deepEqual(submitted!.compose, published.compose);
+    const registered = registeredSpec(published, MAINNET);
+    assert.deepEqual(body.term.now.expiresAt, registered.expiresAt());
+    assert.deepEqual(
+      body.term.afterCancel.expiresAt,
+      registered.spec.cancellation().expiresAt({ registeredAt: TIP.height, height: TIP.height }),
+    );
+    assert.ok(body.term.afterCancel.expiresAt.height < body.term.now.expiresAt.height);
+    assert.equal('priceUsdPerMonth' in body.price, false);
   } finally {
     await node.close();
   }
