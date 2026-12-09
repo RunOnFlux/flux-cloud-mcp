@@ -6,6 +6,7 @@
  */
 
 import { resolveCname } from 'node:dns/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
@@ -48,8 +49,10 @@ import {
   waitForApp,
   type CheckOwner,
   type PublishedSpec,
+  type Session,
 } from '@runonflux/flux-apps-sdk';
 import { ownerSigner, signersFromConfig, type Config } from './config.js';
+import { nodeBytes, nodeOperation, nodeText, nodeUpload } from './nodeio.js';
 import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT_V8, specFormatV9 } from './docs.js';
 import {
   buildSpecification,
@@ -301,6 +304,77 @@ function describeQuote(q: {
     source: q.source,
     note: 'Prices are Flux Cloud USD prices converted to FLUX at market rate.',
   };
+}
+
+/** What flux_inspect_app shows of `docker inspect`: everything but the environment. */
+function inspected(data: unknown) {
+  const c = data as {
+    Id?: string;
+    Created?: string;
+    State?: unknown;
+    RestartCount?: number;
+    Config?: { Image?: string; Cmd?: unknown; Entrypoint?: unknown; ExposedPorts?: unknown };
+    NetworkSettings?: { Ports?: unknown };
+    Mounts?: Array<{ Destination?: string; RW?: boolean; Type?: string }>;
+    HostConfig?: { NanoCpus?: number; Memory?: number; RestartPolicy?: unknown };
+  };
+  return {
+    id: c.Id ?? null,
+    created: c.Created ?? null,
+    state: c.State ?? null,
+    restartCount: c.RestartCount ?? null,
+    image: c.Config?.Image ?? null,
+    entrypoint: c.Config?.Entrypoint ?? null,
+    command: c.Config?.Cmd ?? null,
+    exposedPorts: c.Config?.ExposedPorts ?? null,
+    ports: c.NetworkSettings?.Ports ?? null,
+    mounts: (c.Mounts ?? []).map((m) => ({
+      destination: m.Destination,
+      type: m.Type,
+      writable: m.RW,
+    })),
+    cpus: c.HostConfig?.NanoCpus ? c.HostConfig.NanoCpus / 1e9 : null,
+    memoryBytes: c.HostConfig?.Memory ?? null,
+    restartPolicy: c.HostConfig?.RestartPolicy ?? null,
+  };
+}
+
+/**
+ * A backup or restore task's progress, once it completed: FluxOS ends a
+ * completed one with "Finalizing..." and a failed one with the reason.
+ */
+function completedTask(output: string): string {
+  const lines = output.split('\n').filter((line) => line.trim());
+  const last = lines.at(-1)?.trim() ?? '';
+  if (last !== 'Finalizing...')
+    throw new Error(last || 'the node ended the task without an answer');
+  return lines.join('\n');
+}
+
+/** The `status` of each `{"status": ...}` object in a FluxOS progress stream. */
+function statusLines(output: string): string[] {
+  return output
+    .replace(/}\s*{/g, '}\n{')
+    .split('\n')
+    .map((chunk) => {
+      try {
+        const parsed = JSON.parse(chunk) as { status?: unknown };
+        return typeof parsed.status === 'string' ? parsed.status : chunk;
+      } catch {
+        return chunk.trim();
+      }
+    })
+    .filter(Boolean);
+}
+
+/** `bytes` as text when they are UTF-8 with no NUL, else null. */
+function textOf(bytes: Uint8Array): string | null {
+  if (bytes.includes(0)) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
 }
 
 function urlsFor(
@@ -731,31 +805,36 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     name: string,
     component: string | undefined,
     nodeIp: string | undefined,
-  ): Promise<{ target: string; container: string; components: string[] }> {
+  ): Promise<{ target: string; container: string; component: string; components: string[] }> {
     const lb = api(baseConfig);
     const [doc, locations] = await Promise.all([publishedSpec(lb, name), appLocations(lb, name)]);
     if (!doc) throw new Error(`${name} is not registered on the network.`);
     const target = pickInstance(name, locations, nodeIp);
     const discovered = await componentsFor(config, doc, registeredSpec(doc, config.chain));
     const names = discovered.components.map((c) => c.name);
-    let chosen = component;
-    if (!chosen) {
-      if (names.length === 1) [chosen] = names;
-      else if (names.length > 1) {
+    const [only, ...others] = names;
+    let chosen: string;
+    if (component) {
+      if (names.length && !names.includes(component)) {
         throw new Error(
-          `${name} has ${names.length} components; pass component (one of ${names.join(', ')}).`,
-        );
-      } else {
-        throw new Error(
-          `${name}: component names are not available (${discovered.note ?? 'no components'}). Pass component explicitly.`,
+          `${name} has no component "${component}" (available: ${names.join(', ')}).`,
         );
       }
-    } else if (names.length && !names.includes(chosen)) {
-      throw new Error(`${name} has no component "${chosen}" (available: ${names.join(', ')}).`);
+      chosen = component;
+    } else if (only !== undefined && others.length === 0) {
+      chosen = only;
+    } else if (only !== undefined) {
+      throw new Error(
+        `${name} has ${names.length} components; pass component (one of ${names.join(', ')}).`,
+      );
+    } else {
+      throw new Error(
+        `${name}: component names are not available (${discovered.note ?? 'no components'}). Pass component explicitly.`,
+      );
     }
     const found = discovered.components.find((c) => c.name === chosen);
     const container = found ? found.containerIdentifier(name) : `${chosen}_${name}`;
-    return { target, container, components: names };
+    return { target, container, component: chosen, components: names };
   }
 
   // ----- identity ---------------------------------------------------------
@@ -1476,15 +1555,21 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
   tool(
     'flux_control_app',
     {
-      title: 'Restart, redeploy or remove app instances',
+      title: 'Start, stop, restart, redeploy or remove app instances',
       annotations: CHANGES_APPS,
       description:
-        'restart: restarts containers. redeploy: pulls the image again and recreates containers (hard=true also wipes data). ' +
-        'remove: uninstalls from nodes; the registration stays and the network re-spawns it elsewhere, so use flux_cancel_app ' +
-        'to stop paying. Scope is one node (nodeIp) or every node running the app (global). Requires the owner key.',
+        'start / stop: starts or stops containers; a stopped app stays stopped until started. restart: restarts ' +
+        'containers. redeploy: pulls the image again and recreates ' +
+        'containers (hard=true also wipes data); with component, only that component on one node. remove: uninstalls ' +
+        'from nodes; the registration stays and the network re-spawns it elsewhere, so use flux_cancel_app to stop ' +
+        'paying. Scope is one node (nodeIp) or every node running the app (global). Requires the owner key.',
       inputSchema: {
         name: z.string(),
-        action: z.enum(['restart', 'redeploy', 'remove']),
+        action: z.enum(['start', 'stop', 'restart', 'redeploy', 'remove']),
+        component: z
+          .string()
+          .optional()
+          .describe('redeploy: only this component, on one node (scope=node).'),
         scope: z.enum(['node', 'global']).default('global'),
         nodeIp: z
           .string()
@@ -1495,20 +1580,595 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         hard: z.boolean().default(false).describe('For redeploy: also delete the app data.'),
       },
     },
-    async ({ name, action, scope, nodeIp, hard }, config) => {
+    async ({ name, action, component, scope, nodeIp, hard }, config) => {
       try {
         const session = await currentSession(requireOwner(config));
-        const target = pickInstance(name, await appLocations(api(config), name), nodeIp);
-        const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
+        const { target, node } = await instanceOf(config, name, nodeIp);
         const global = scope === 'global';
+        if (component) {
+          if (action !== 'redeploy' || global)
+            throw new Error('component applies to redeploy with scope=node.');
+          const output = await nodeText(
+            node,
+            'GET',
+            `/apps/redeploycomponent/${encodeURIComponent(name)}/${encodeURIComponent(component)}/${hard}`,
+            { session, timeoutMs: 600000 },
+          );
+          return ok({ node: target, action, component, scope, progress: statusLines(output) });
+        }
         const path =
-          action === 'restart'
-            ? `/apps/apprestart/${name}/${global}`
-            : action === 'redeploy'
-              ? `/apps/redeploy/${name}/${hard}/${global}`
-              : `/apps/appremove/${name}/true/${global}`;
-        const result = await node.raw('GET', path, { session, timeoutMs: 120000 });
+          action === 'redeploy'
+            ? `/apps/redeploy/${name}/${hard}/${global}`
+            : action === 'remove'
+              ? `/apps/appremove/${name}/true/${global}`
+              : `/apps/app${action}/${name}/${global}`;
+        const result = await node.get<unknown>(path, { session, timeoutMs: 120000 });
         return ok({ node: target, action, scope, result });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  /** The instance an owner call goes to, as a client of that node. */
+  async function instanceOf(config: Config, name: string, nodeIp: string | undefined) {
+    const target = pickInstance(name, await appLocations(api(config), name), nodeIp);
+    return { target, node: new FluxClient(instanceEndpoint(target), config.requestTimeoutMs) };
+  }
+
+  /** A path on this server's machine: refused in hosted mode, where the machine is not the caller's. */
+  function localFile(localPath: string): string {
+    if (hosted) {
+      throw new Error(
+        'localPath reads or writes the machine this server runs on, which the hosted server does not offer.',
+      );
+    }
+    return localPath;
+  }
+
+  const instanceInput = {
+    name: z.string(),
+    component: z.string().optional().describe('Component name for multi-component apps.'),
+    nodeIp: z
+      .string()
+      .optional()
+      .describe("ip[:port] of one of the app's running instances; defaults to the first one."),
+  };
+
+  tool(
+    'flux_exec_in_app',
+    {
+      title: 'Run a command inside a running container',
+      annotations: CHANGES_APPS,
+      description:
+        "Runs a command in one instance's container (docker exec, no shell unless you call one: " +
+        '["sh", "-c", "..."]) and returns its output. It acts on that instance only. Requires the owner key.',
+      inputSchema: {
+        ...instanceInput,
+        command: z
+          .array(z.string())
+          .min(1)
+          .describe('Program and arguments, e.g. ["ls", "-la", "/data"].'),
+        env: z
+          .array(z.string())
+          .default([])
+          .describe('Extra "KEY=value" variables for this command.'),
+      },
+    },
+    async ({ name, component, nodeIp, command, env }, config) => {
+      try {
+        const session = await currentSession(requireOwner(config));
+        const { target, container } = await resolveContainer(config, name, component, nodeIp);
+        const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
+        const output = await nodeText(node, 'POST', '/apps/appexec', {
+          session,
+          body: { appname: container, cmd: command, env },
+          timeoutMs: 300000,
+        });
+        const limit = 65536;
+        return ok({
+          node: target,
+          container,
+          output: output.length > limit ? output.slice(-limit) : output,
+          ...(output.length > limit ? { truncated: `only the last ${limit} characters` } : {}),
+        });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  tool(
+    'flux_inspect_app',
+    {
+      title: 'Inspect a running container: its state, processes or changed files',
+      annotations: READS_NETWORK,
+      description:
+        'inspect: the container state, restarts, image, command, ports, mounts and resource limits (its environment ' +
+        'is left out, as it may hold secrets). processes: the processes running in it. changes: the files changed ' +
+        'since the container was created. One instance; requires the owner key.',
+      inputSchema: {
+        ...instanceInput,
+        view: z.enum(['inspect', 'processes', 'changes']).default('inspect'),
+      },
+    },
+    async ({ name, component, nodeIp, view }, config) => {
+      try {
+        const session = await currentSession(requireOwner(config));
+        const { target, container } = await resolveContainer(config, name, component, nodeIp);
+        const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
+        const route = { inspect: 'appinspect', processes: 'apptop', changes: 'appchanges' }[view];
+        const data = await node.get<unknown>(`/apps/${route}/${encodeURIComponent(container)}`, {
+          session,
+          timeoutMs: 60000,
+        });
+        return ok({
+          node: target,
+          container,
+          view,
+          data: view === 'inspect' ? inspected(data) : data,
+        });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  tool(
+    'flux_get_install_errors',
+    {
+      title: 'Why an app is not running: install errors by node',
+      annotations: READS_NETWORK,
+      description:
+        'The errors nodes reported when they tried to install the app, newest first, with the node and the spec ' +
+        'hash each tried. Empty when no node failed. Needs no key.',
+      inputSchema: { name: z.string() },
+    },
+    async ({ name }, config) => {
+      try {
+        const errors = await api(config).get<
+          Array<{ name: string; hash: string; ip: string; error: string; broadcastedAt: string }>
+        >(`/apps/installingerrorslocation/${encodeURIComponent(name)}`, { timeoutMs: 30000 });
+        const rows = errors
+          .map(({ ip, hash, error, broadcastedAt }) => ({
+            node: ip,
+            hash,
+            error,
+            at: broadcastedAt,
+          }))
+          .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        return ok({ name, count: rows.length, errors: rows });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  tool(
+    'flux_check_placement',
+    {
+      title: 'Check where an app can be placed before deploying it',
+      annotations: READS_NETWORK,
+      description:
+        'Asks the network how many nodes and independent fault domains can hold an app of this size, instance ' +
+        'count and geolocation, whether the instance count is satisfiable, and the geolocation it evaluated. Takes ' +
+        'the same v8 spec as flux_deploy_app (instances, geolocation, compose). Requires the owner key (a signed-in ' +
+        'Flux ID).',
+      inputSchema: {
+        spec: z
+          .object({
+            instances: z.number().int().optional(),
+            geolocation: z.array(z.string()).optional(),
+            compose: z.array(z.record(z.string(), z.unknown())).optional(),
+          })
+          .passthrough(),
+      },
+    },
+    async ({ spec }, config) => {
+      try {
+        const session = await currentSession(requireOwner(config));
+        const advice = await api(config).post<unknown>('/apps/placementfeasibility', spec, {
+          session,
+          headers: { 'Content-Type': 'application/json' },
+          timeoutMs: 60000,
+        });
+        return ok(advice);
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  tool(
+    'flux_get_app_history',
+    {
+      title: "An app's message history: registration and every update",
+      annotations: READS_NETWORK,
+      description:
+        'Every permanent message for the app, oldest first: registration or update, block height, time, owner, spec ' +
+        'version and term. Shows when an app changed hands or was renewed. Needs no key.',
+      inputSchema: { name: z.string() },
+    },
+    async ({ name }, config) => {
+      try {
+        const messages = await api(config).get<
+          Array<{
+            type: string;
+            hash: string;
+            height: number;
+            timestamp: number;
+            valueSat?: number;
+            appSpecifications?: { owner?: string; version?: number; expire?: number };
+          }>
+        >(`/apps/permanentmessages?appname=${encodeURIComponent(name)}`, { timeoutMs: 60000 });
+        const rows = messages
+          .map((m) => ({
+            type: m.type,
+            height: m.height,
+            at: new Date(m.timestamp).toISOString(),
+            hash: m.hash,
+            owner: m.appSpecifications?.owner ?? null,
+            version: m.appSpecifications?.version ?? null,
+            expireBlocks: m.appSpecifications?.expire ?? null,
+            paidFlux: m.valueSat === undefined ? null : m.valueSat / 1e8,
+          }))
+          .sort((a, b) => a.height - b.height);
+        return ok({ name, count: rows.length, messages: rows });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  // ----- files ------------------------------------------------------------
+
+  /** A path within a component's volume, as FluxOS's file routes take it. */
+  const volumePath = (path: string) => encodeURIComponent(path.replace(/^\/+/, ''));
+
+  tool(
+    'flux_read_app_files',
+    {
+      title: "List or read files in an app's volume",
+      annotations: READS_NETWORK,
+      description:
+        "list: the entries of a folder in one component's data volume on one instance ('' is the volume root; " +
+        'its appdata folder is what the container sees at its data path, e.g. appdata/x is /data/x). ' +
+        "read: a file's content, as text when it is text and base64 otherwise, up to 1 MB; larger files need " +
+        'localPath, where it is saved on this machine (not in hosted mode). Requires the owner key.',
+      inputSchema: {
+        ...instanceInput,
+        action: z.enum(['list', 'read']),
+        path: z
+          .string()
+          .default('')
+          .describe('Folder (list) or file (read), relative to the volume root.'),
+        localPath: z.string().optional().describe('read: save the file here on this machine.'),
+      },
+    },
+    async ({ name, component, nodeIp, action, path, localPath }, config) => {
+      try {
+        const saveTo = localPath === undefined ? undefined : localFile(localPath);
+        const session = await currentSession(requireOwner(config));
+        const { target, component: chosen } = await resolveContainer(
+          config,
+          name,
+          component,
+          nodeIp,
+        );
+        const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
+        const base = `${encodeURIComponent(name)}/${encodeURIComponent(chosen)}`;
+        if (action === 'list') {
+          const entries = await node.get<unknown>(
+            `/apps/getfolderinfo/${base}/${volumePath(path)}`,
+            {
+              session,
+              timeoutMs: 60000,
+            },
+          );
+          return ok({ node: target, component: chosen, path, entries });
+        }
+        if (!path) throw new Error('read needs the path of a file.');
+        const bytes = await nodeBytes(node, `/apps/downloadfile/${base}/${volumePath(path)}`, {
+          session,
+          timeoutMs: 600000,
+        });
+        if (saveTo) {
+          await writeFile(saveTo, bytes);
+          return ok({
+            node: target,
+            component: chosen,
+            path,
+            bytes: bytes.length,
+            savedTo: saveTo,
+          });
+        }
+        if (bytes.length > 1024 * 1024) {
+          throw new Error(`${path} is ${bytes.length} bytes; pass localPath to save it instead.`);
+        }
+        const text = textOf(bytes);
+        return ok({
+          node: target,
+          component: chosen,
+          path,
+          bytes: bytes.length,
+          ...(text === null ? { base64: Buffer.from(bytes).toString('base64') } : { text }),
+        });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  tool(
+    'flux_change_app_files',
+    {
+      title: "Write, create, rename, move or delete files in an app's volume",
+      annotations: CHANGES_APPS,
+      description:
+        "Changes one component's data volume on one instance; paths are from the volume root, whose appdata folder " +
+        'is what the container sees at its data path (appdata/x is /data/x). write: puts a file at path from content (text, or ' +
+        'base64 with encoding=base64) or from localPath on this machine (not in hosted mode). mkdir: creates a ' +
+        'folder. rename: gives path a new name in its folder. move: moves path to destination (overwrite to replace ' +
+        'what is there). remove: deletes a file or folder. A replicated volume (r:/g:) carries the change to the ' +
+        'other instances. Requires the owner key.',
+      inputSchema: {
+        ...instanceInput,
+        action: z.enum(['write', 'mkdir', 'rename', 'move', 'remove']),
+        path: z.string().min(1).describe('The file or folder, relative to the volume root.'),
+        content: z.string().optional().describe('write: the file content.'),
+        encoding: z
+          .enum(['utf8', 'base64'])
+          .default('utf8')
+          .describe('write: how content is encoded.'),
+        localPath: z.string().optional().describe('write: upload this file from this machine.'),
+        newName: z.string().optional().describe('rename: the new name, without a folder.'),
+        destination: z.string().optional().describe('move: where path goes.'),
+        overwrite: z.boolean().default(false).describe('move: replace an existing destination.'),
+      },
+    },
+    async (args, config) => {
+      const { name, component, nodeIp, action, path } = args;
+      try {
+        const source = args.localPath === undefined ? undefined : localFile(args.localPath);
+        const session = await currentSession(requireOwner(config));
+        const { target, component: chosen } = await resolveContainer(
+          config,
+          name,
+          component,
+          nodeIp,
+        );
+        const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
+        const base = `${encodeURIComponent(name)}/${encodeURIComponent(chosen)}`;
+        const done = (extra: Record<string, unknown> = {}) =>
+          ok({ node: target, component: chosen, action, path, ...extra });
+        switch (action) {
+          case 'write': {
+            let bytes: Uint8Array;
+            if (source) bytes = await readFile(source);
+            else if (args.content !== undefined)
+              bytes = Buffer.from(args.content, args.encoding === 'base64' ? 'base64' : 'utf8');
+            else throw new Error('write needs content or localPath.');
+            const clean = path.replace(/^\/+/, '');
+            const slash = clean.lastIndexOf('/');
+            const folder = slash < 0 ? '' : clean.slice(0, slash);
+            const filename = clean.slice(slash + 1);
+            if (!filename) throw new Error('write needs the path of a file, not a folder.');
+            await nodeUpload(
+              node,
+              `/ioutils/fileupload/volume/${base}?folder=${encodeURIComponent(folder)}&filename=${encodeURIComponent(filename)}`,
+              filename,
+              bytes,
+              { session },
+            );
+            return done({ bytes: bytes.length });
+          }
+          case 'mkdir':
+            await nodeOperation(node, 'GET', `/apps/createfolder/${base}/${volumePath(path)}`, {
+              session,
+            });
+            return done();
+          case 'rename':
+            if (!args.newName || args.newName.includes('/'))
+              throw new Error('rename needs newName, a name without a folder.');
+            await nodeOperation(
+              node,
+              'GET',
+              `/apps/renameobject/${base}/${volumePath(path)}/${encodeURIComponent(args.newName)}`,
+              { session },
+            );
+            return done({ newName: args.newName });
+          case 'move':
+            if (!args.destination) throw new Error('move needs destination.');
+            await nodeOperation(node, 'POST', '/apps/moveobject', {
+              session,
+              json: true,
+              body: {
+                appname: name,
+                component: chosen,
+                source: path.replace(/^\/+/, ''),
+                destination: args.destination.replace(/^\/+/, ''),
+                overwrite: args.overwrite,
+              },
+            });
+            return done({ destination: args.destination });
+          case 'remove':
+            await nodeOperation(node, 'GET', `/apps/removeobject/${base}/${volumePath(path)}`, {
+              session,
+            });
+            return done();
+        }
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  // ----- backups ----------------------------------------------------------
+
+  /** The host path of a component's volume on the node, as the backup routes take it. */
+  async function volumeMount(node: FluxClient, session: Session, name: string, component: string) {
+    const volume = await node.get<{ mount: string }>(
+      `/backup/getvolumedataofcomponent/${encodeURIComponent(name)}/${encodeURIComponent(component)}/B/0/mount`,
+      { session, timeoutMs: 30000 },
+    );
+    if (!volume?.mount) throw new Error(`${name}: no volume found for ${component}.`);
+    return volume.mount;
+  }
+
+  tool(
+    'flux_backup_app',
+    {
+      title: "Back up an app's data on a node, and list, download or delete those backups",
+      annotations: CHANGES_APPS,
+      description:
+        "create: archives each named component's volume on one instance into backup_<component>.tar.gz on that " +
+        'node (the component is paused while it is archived). list: the backups on that node. download: saves a ' +
+        "component's backup to localPath on this machine (not in hosted mode). remove: deletes a component's " +
+        'backup from the node. Restore with flux_restore_app. Requires the owner key.',
+      inputSchema: {
+        name: z.string(),
+        nodeIp: instanceInput.nodeIp,
+        action: z.enum(['create', 'list', 'download', 'remove']),
+        components: z
+          .array(z.string())
+          .optional()
+          .describe('Components to act on; defaults to every component of the app.'),
+        localPath: z
+          .string()
+          .optional()
+          .describe('download: where to save the archive (one component).'),
+      },
+    },
+    async ({ name, nodeIp, action, components, localPath }, config) => {
+      try {
+        const saveTo = localPath === undefined ? undefined : localFile(localPath);
+        const session = await currentSession(requireOwner(config));
+        const { target, node } = await instanceOf(config, name, nodeIp);
+        let names = components ?? [];
+        if (!names.length) {
+          const doc = await publishedSpec(api(config), name);
+          if (!doc) throw new Error(`${name} is not registered on the network.`);
+          const discovered = await componentsFor(config, doc, registeredSpec(doc, config.chain));
+          names = discovered.components.map((c) => c.name);
+        }
+        if (!names.length)
+          throw new Error(`${name}: pass components (their names are not readable).`);
+        if (action === 'create') {
+          const output = await nodeText(node, 'POST', '/apps/appendbackuptask', {
+            session,
+            json: true,
+            body: { appname: name, backup: names.map((c) => ({ component: c, backup: true })) },
+            timeoutMs: 3600000,
+          });
+          return ok({ node: target, components: names, progress: completedTask(output) });
+        }
+        const files = await Promise.all(
+          names.map(async (component) => {
+            const mount = await volumeMount(node, session, name, component);
+            return {
+              component,
+              file: `${mount}/backup/local/backup_${component.toLowerCase()}.tar.gz`,
+            };
+          }),
+        );
+        if (action === 'list') {
+          const listed = await Promise.all(
+            files.map(async ({ component, file }) => {
+              const folder = file.slice(0, file.lastIndexOf('/'));
+              const entries = await node
+                .get<unknown>(
+                  `/backup/getlocalbackuplist/${encodeURIComponent(folder)}/B/0/false/${encodeURIComponent(name)}`,
+                  { session, timeoutMs: 30000 },
+                )
+                .catch((error: Error) => ({ none: error.message }));
+              return { component, entries };
+            }),
+          );
+          return ok({ node: target, backups: listed });
+        }
+        if (action === 'download') {
+          if (files.length !== 1) throw new Error('download takes one component.');
+          if (!saveTo) throw new Error('download needs localPath.');
+          const [{ component, file }] = files as [{ component: string; file: string }];
+          const bytes = await nodeBytes(
+            node,
+            `/backup/downloadlocalfile/${encodeURIComponent(file)}/${encodeURIComponent(name)}`,
+            { session, timeoutMs: 3600000 },
+          );
+          await writeFile(saveTo, bytes);
+          return ok({ node: target, component, bytes: bytes.length, savedTo: saveTo });
+        }
+        await Promise.all(
+          files.map(({ file }) =>
+            node.get<unknown>(
+              `/backup/removebackupfile/${encodeURIComponent(file)}/${encodeURIComponent(name)}`,
+              { session, timeoutMs: 30000 },
+            ),
+          ),
+        );
+        return ok({ node: target, removed: files.map((f) => f.component) });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  tool(
+    'flux_restore_app',
+    {
+      title: "Restore an app's data from a backup",
+      annotations: CHANGES_APPS,
+      description:
+        "Replaces each named component's volume on one instance with a backup archive (.tar.gz of the volume). " +
+        'from=local: the backup flux_backup_app made on that node. from=remote: an archive at a URL per component. ' +
+        'from=upload: an archive from localPath on this machine (not in hosted mode; one component). A replicated ' +
+        'volume (r:/g:) carries the restored data to the other instances. Requires the owner key.',
+      inputSchema: {
+        name: z.string(),
+        nodeIp: instanceInput.nodeIp,
+        from: z.enum(['local', 'remote', 'upload']),
+        components: z
+          .array(z.object({ component: z.string(), url: z.string().url().optional() }))
+          .min(1),
+        localPath: z.string().optional().describe('from=upload: the archive to upload.'),
+      },
+    },
+    async ({ name, nodeIp, from, components, localPath }, config) => {
+      try {
+        const source = localPath === undefined ? undefined : localFile(localPath);
+        const session = await currentSession(requireOwner(config));
+        const { target, node } = await instanceOf(config, name, nodeIp);
+        if (from === 'remote' && components.some((c) => !c.url))
+          throw new Error('from=remote needs a url for every component.');
+        if (from === 'upload') {
+          if (components.length !== 1) throw new Error('from=upload takes one component.');
+          if (!source) throw new Error('from=upload needs localPath.');
+          const [{ component }] = components as [{ component: string }];
+          const filename = `backup_${component.toLowerCase()}.tar.gz`;
+          await nodeUpload(
+            node,
+            `/ioutils/fileupload/backup/${encodeURIComponent(name)}/${encodeURIComponent(component)}?filename=${filename}`,
+            filename,
+            await readFile(source),
+            { session },
+          );
+        }
+        const output = await nodeText(node, 'POST', '/apps/appendrestoretask', {
+          session,
+          json: true,
+          body: {
+            appname: name,
+            type: from,
+            restore: components.map((c) => ({ component: c.component, restore: true, url: c.url })),
+          },
+          timeoutMs: 3600000,
+        });
+        return ok({
+          node: target,
+          from,
+          components: components.map((c) => c.component),
+          progress: completedTask(output),
+        });
       } catch (error) {
         return fail(error);
       }

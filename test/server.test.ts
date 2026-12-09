@@ -5,7 +5,15 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { loadConfig } from '../src/config.js';
 import { createServer } from '../src/server.js';
 
-const SPENDING_OR_CHANGING = ['flux_deploy_app', 'flux_control_app', 'flux_cancel_app'];
+const SPENDING_OR_CHANGING = [
+  'flux_deploy_app',
+  'flux_control_app',
+  'flux_cancel_app',
+  'flux_exec_in_app',
+  'flux_change_app_files',
+  'flux_backup_app',
+  'flux_restore_app',
+];
 
 async function listTools(hosted: boolean) {
   const server = createServer(loadConfig({}), { hosted });
@@ -20,7 +28,7 @@ async function listTools(hosted: boolean) {
 for (const hosted of [false, true]) {
   test(`every tool says whether it is read-only or changes apps (${hosted ? 'hosted' : 'local'})`, async () => {
     const tools = await listTools(hosted);
-    assert.equal(tools.length, 15);
+    assert.equal(tools.length, 24);
     for (const tool of tools) {
       const changes = SPENDING_OR_CHANGING.includes(tool.name);
       assert.equal(tool.annotations?.readOnlyHint, !changes, tool.name);
