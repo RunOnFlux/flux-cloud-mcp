@@ -6,7 +6,21 @@ US dollars, deploy it, pay for it, watch it come up, read its logs, update it,
 and cancel it. Works with Claude Code, Claude Desktop, Cursor, Windsurf,
 OpenCode and every other MCP host.
 
-There is no account. Two keys are the whole identity:
+It works in two ways. Pick one, or use both:
+
+| Way                                  | Tools     | Credential                                        | Pays with                           |
+| ------------------------------------ | --------- | ------------------------------------------------- | ----------------------------------- |
+| **Flux Cloud account** (recommended) | `cloud_*` | A Flux Cloud API key, `FLUX_CLOUD_API_KEY`        | The account's USD balance           |
+| **Own Flux ID**, no account          | `flux_*`  | `FLUX_ID_PRIVATE_KEY`, `FLUX_PAYMENT_PRIVATE_KEY` | FLUX on-chain from your own address |
+
+With a Flux Cloud API key the agent can do what you do in the
+[Flux Cloud console](https://cloud.runonflux.com): deploy and update Flux apps,
+rent GPU and CPU machines, run serverless endpoints, read balance, invoices
+and usage. It works for accounts that sign in with e-mail, Google or Apple,
+whose Flux identity Flux holds for them (custodial accounts). See
+[Flux Cloud API key tools](#flux-cloud-api-key-tools).
+
+Without an account, two keys are the whole identity:
 
 | Key                        | Address               | Role                                                                 |
 | -------------------------- | --------------------- | -------------------------------------------------------------------- |
@@ -15,6 +29,144 @@ There is no account. Two keys are the whole identity:
 
 The server generates a pair for you (`flux_generate_keys`); fund the payment
 address with FLUX and deploy.
+
+## Flux Cloud API key tools
+
+The `cloud_*` tools call the Flux Cloud API (`https://api.compute.runonflux.io/v1`)
+with your API key, sent as `Authorization: Bearer flx_...`. The key acts for the
+account or team that made it, within its scopes, its daily spending limit, its
+expiry and its IP allowlist. Everything is paid in USD from the account balance.
+
+### Create a key
+
+1. Sign in at [cloud.runonflux.com](https://cloud.runonflux.com).
+2. Open **Account**, tab **Developer**, section **API keys**
+   ([direct link](https://cloud.runonflux.com/account#api-keys)). For a team,
+   switch to the team first: a key belongs to the organisation it was made in.
+3. Give it a name, the scopes the agent needs, a daily USD limit and an expiry.
+   Copy the key: it is shown once.
+
+| Scope     | Lets the agent                                                           |
+| --------- | ------------------------------------------------------------------------ |
+| `read`    | Read apps, rentals, endpoints, balance, invoices, usage                  |
+| `deploy`  | Quote, deploy, update, renew and hand over Flux apps; rental containers  |
+| `rent`    | Rent, start, stop and destroy machines; volumes, reservations, endpoints |
+| `pay`     | Spending alerts and limits                                               |
+| `provide` | Provider machines and earnings (for people who rent out hardware)        |
+
+Give the smallest set that does the job, a daily limit you are comfortable
+with, and an expiry. The key's maker's role in the team still applies: a
+viewer's key cannot deploy whatever its scopes say.
+
+### Set it up
+
+Claude Code:
+
+```bash
+claude mcp add flux-cloud -s user -e FLUX_CLOUD_API_KEY=flx_... -- npx -y @runonflux/flux-cloud-mcp
+```
+
+Claude Desktop, Cursor, Windsurf and other hosts with a JSON config:
+
+```json
+{
+  "mcpServers": {
+    "flux-cloud": {
+      "command": "npx",
+      "args": ["-y", "@runonflux/flux-cloud-mcp"],
+      "env": { "FLUX_CLOUD_API_KEY": "flx_...", "FLUX_MCP_TOOLSETS": "cloud" }
+    }
+  }
+}
+```
+
+Hosted (no install, for claude.ai connectors, ChatGPT and other remote MCP
+clients): add `https://mcp.runonflux.com/mcp?toolsets=cloud` as a remote server
+and have the client send the header `Authorization: Bearer flx_...` (or
+`X-Flux-Cloud-Api-Key: flx_...`). The hosted server uses the key for that
+request only and never stores or logs it; there is no server-side key to fall
+back on. Claude Code example:
+
+```bash
+claude mcp add --transport http flux-cloud "https://mcp.runonflux.com/mcp?toolsets=cloud" \
+  --header "Authorization: Bearer flx_..."
+```
+
+`FLUX_MCP_TOOLSETS` (or `?toolsets=` on the hosted URL) chooses the tools:
+`cloud`, `fluxos`, `cloud-read` (only the read tools, for support or reporting
+agents), or a comma separated mix. Both `cloud` and `fluxos` by default.
+
+### What the agent can do
+
+- **Account:** `cloud_whoami`, `cloud_get_balance`, `cloud_get_usage`,
+  `cloud_list_invoices`, `cloud_get_statement`, `cloud_list_spending_alerts`,
+  `cloud_manage_spending_alert`, `cloud_list_api_keys`, `cloud_get_platform_status`.
+- **Flux apps:** `cloud_list_apps`, `cloud_get_app`, `cloud_quote_app`,
+  `cloud_deploy_app`, `cloud_update_app`, `cloud_renew_app`,
+  `cloud_set_app_auto_renew`, `cloud_transfer_app`, `cloud_release_app`,
+  `cloud_link_app`, `cloud_get_app_operation`, `cloud_sign_app_operation`,
+  `cloud_inspect_image`.
+- **Machines:** `cloud_search_offers`, `cloud_get_machine`, `cloud_list_templates`,
+  `cloud_rent_machine`, `cloud_list_rentals`, `cloud_get_rental`,
+  `cloud_get_rental_logs`, `cloud_start_rental`, `cloud_stop_rental`,
+  `cloud_destroy_rental`, `cloud_set_rental_ssh_keys`, `cloud_run_container`,
+  `cloud_remove_container`, `cloud_list_volumes`, `cloud_manage_volume`,
+  `cloud_list_reservations`, `cloud_reserve_machine`, `cloud_manage_reservation`.
+- **Serverless endpoints:** `cloud_list_endpoints`, `cloud_get_endpoint`,
+  `cloud_create_endpoint`, `cloud_update_endpoint`, `cloud_delete_endpoint`,
+  `cloud_run_endpoint_job`, `cloud_get_endpoint_job`, `cloud_cancel_endpoint_jobs`.
+- **Providers:** `cloud_get_provider_earnings`, `cloud_list_provider_machines`.
+- **Anything else to read:** `cloud_api_request` (GET only, allow-listed paths).
+
+Every argument is in [docs/TOOLS.md](docs/TOOLS.md).
+
+### Safety
+
+- Tools that spend money or destroy something (deploy, update, renew, rent,
+  start, stop, destroy, reserve, delete, transfer, run a job) answer with a
+  preview (price, balance, what changes) unless called with `confirm: true`.
+  The server's instructions tell the agent to show the preview and wait for
+  the user's agreement.
+- The server never starts a payment: top-ups are made by a person in the
+  console.
+- Provider withdrawals are not exposed unless `FLUX_CLOUD_ENABLE_WITHDRAWALS=1`.
+  Even then the Flux Cloud API currently refuses withdrawals made with an API
+  key (they need a person signed in with a second factor).
+- Errors carry the API's own code and message. A missing scope is named
+  (`missingScope`), and common refusals come with a hint.
+- Keys are redacted from every log line and error.
+- `FLUX_CLOUD_ORGANIZATION` (or the `Flux-Organization` header when hosted)
+  makes every request assert the team the key must belong to; a key of another
+  team is refused with `key_organization_mismatch`.
+
+### Custodial accounts and who signs
+
+A Flux app is owned by a Flux identity that signs every change. In the console,
+people who sign in with e-mail, Google or Apple have that identity held for
+them by Flux (flux-sso), and teams have one of their own. With an API key:
+
+- **Team apps** (owner kind `org`): the backend signs with the team's identity.
+  Deploy, update, renew and transfer work fully. `signer: "auto"` picks this
+  whenever the team has an identity.
+- **Wallet apps** (owner kind `wallet`): the operation waits for the owner's
+  signature. With `FLUX_ID_PRIVATE_KEY` set to that Flux ID (local server only)
+  the MCP signs it at once; otherwise pass the signature to
+  `cloud_sign_app_operation`.
+- **Personal custodial apps** (owner kind `sso`): renewals and auto-renew work.
+  New deployments, updates and transfers are signed by Flux only for the person
+  signed in to the console, so with an API key they are refused
+  (`interactive_required`). Move such apps to a team (in the console) to manage
+  them fully with a key.
+
+### Which tools to use
+
+Use the `cloud_*` tools when you have a Flux Cloud account: the agent never
+handles private keys or FLUX, spending is capped by the key's limits, and it
+covers machines and serverless endpoints too. Use the `flux_*` tools when you
+manage apps with your own Flux ID and pay in FLUX, or for what only FluxOS
+nodes answer: container logs and stats of an app's instances, restarts, and
+reachability checks (`flux_get_app`, `flux_get_app_logs`, `flux_control_app`).
+Both sets can run in one server.
 
 ## Pricing policy
 
@@ -156,7 +308,11 @@ browser and mobile agents). Add it as a remote MCP server:
 https://mcp.runonflux.com/mcp   (also https://mcp.runonflux.io/mcp)
 ```
 
-The hosted server holds no keys. Read-only tools need none. Tools that sign
+With a Flux Cloud account, send your API key with each request (see
+[Flux Cloud API key tools](#flux-cloud-api-key-tools)); that is the simplest
+and safest way to use the hosted server.
+
+For the `flux_*` tools the hosted server holds no keys. Read-only tools need none. Tools that sign
 or pay take `fluxIdPrivateKey` and `paymentPrivateKey` as call arguments,
 used in memory for that call and never logged or stored. The server's
 instructions tell agents to create a dedicated pair with `flux_generate_keys`
@@ -178,15 +334,20 @@ public instance is in `deploy/cloudmcp.json`.
 
 ## Configuration
 
-| Variable                   | Default                                            | Purpose                                       |
-| -------------------------- | -------------------------------------------------- | --------------------------------------------- |
-| `FLUX_ID_PRIVATE_KEY`      |                                                    | WIF of the Flux ID (owner)                    |
-| `FLUX_PAYMENT_PRIVATE_KEY` |                                                    | WIF of the paying address                     |
-| `FLUX_API_URL`             | `https://api.runonflux.io`                         | Load-balanced FluxOS API for reads and quotes |
-| `FLUX_NODE_URL`            | auto                                               | Pin one FluxOS node for registrations         |
-| `FLUX_EXPLORER_URLS`       | `explorer.runonflux.io,flux-explorer.sspwallet.io` | Insight explorers for UTXOs and broadcast     |
-| `FLUX_STATS_URL`           | `https://stats.runonflux.io`                       | USD rate card                                 |
-| `FLUX_RATES_URL`           | `https://viprates.runonflux.io`                    | FLUX market rate                              |
+| Variable                        | Default                                            | Purpose                                                                  |
+| ------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
+| `FLUX_ID_PRIVATE_KEY`           |                                                    | WIF of the Flux ID (owner)                                               |
+| `FLUX_PAYMENT_PRIVATE_KEY`      |                                                    | WIF of the paying address                                                |
+| `FLUX_API_URL`                  | `https://api.runonflux.io`                         | Load-balanced FluxOS API for reads and quotes                            |
+| `FLUX_NODE_URL`                 | auto                                               | Pin one FluxOS node for registrations                                    |
+| `FLUX_EXPLORER_URLS`            | `explorer.runonflux.io,flux-explorer.sspwallet.io` | Insight explorers for UTXOs and broadcast                                |
+| `FLUX_STATS_URL`                | `https://stats.runonflux.io`                       | USD rate card                                                            |
+| `FLUX_RATES_URL`                | `https://viprates.runonflux.io`                    | FLUX market rate                                                         |
+| `FLUX_CLOUD_API_KEY`            |                                                    | Flux Cloud API key for the cloud tools (stdio only; ignored when hosted) |
+| `FLUX_CLOUD_API_URL`            | `https://api.compute.runonflux.io/v1`              | Flux Cloud API base URL                                                  |
+| `FLUX_CLOUD_ORGANIZATION`       |                                                    | Team id the key must belong to (sent as `Flux-Organization`)             |
+| `FLUX_CLOUD_ENABLE_WITHDRAWALS` | off                                                | `1` registers `cloud_request_withdrawal`                                 |
+| `FLUX_MCP_TOOLSETS`             | `fluxos,cloud`                                     | Tool groups: `fluxos`, `cloud`, `cloud-read`                             |
 
 ## Security notes
 
@@ -204,6 +365,7 @@ public instance is in `deploy/cloudmcp.json`.
 yarn install
 yarn type-check && yarn lint && yarn format:check && yarn build && yarn test
 yarn test:live      # differential test of the USD estimator against the network
+yarn docs:tools     # regenerate docs/TOOLS.md after changing a tool (needs yarn build)
 ```
 
 The USD estimator, the specification formatter and the consensus guard mirror
