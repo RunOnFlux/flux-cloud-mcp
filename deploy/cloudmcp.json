@@ -7,7 +7,7 @@
     {
       "name": "mcp",
       "description": "Streamable HTTP MCP endpoint at /mcp, stateless, holds no keys. Runs the CI-built image (frozen lockfile, non-root).",
-      "repotag": "ghcr.io/runonflux/flux-cloud-mcp:0.2.9",
+      "repotag": "ghcr.io/runonflux/flux-cloud-mcp:0.3.0",
       "ports": [35127],
       "domains": ["mcp.runonflux.com,mcp.runonflux.io"],
       "environmentParameters": ["PORT=3000"],

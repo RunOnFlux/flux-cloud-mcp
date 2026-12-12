@@ -51,7 +51,9 @@ import {
   type PublishedSpec,
   type Session,
 } from '@runonflux/flux-apps-sdk';
-import { ownerSigner, signersFromConfig, type Config } from './config.js';
+import { ownerSigner, signersFromConfig, type Config, type Toolset } from './config.js';
+import { registerCloudTools } from './cloud/tools.js';
+import { SimpleAppSchema } from './schemas.js';
 import { nodeBytes, nodeOperation, nodeText, nodeUpload } from './nodeio.js';
 import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT_V8, specFormatV9 } from './docs.js';
 import {
@@ -71,7 +73,7 @@ import {
 } from './spec.js';
 
 export const SERVER_NAME = 'flux-cloud';
-export const SERVER_VERSION = '0.2.9';
+export const SERVER_VERSION = '0.3.0';
 
 // ---------------------------------------------------------------------------
 // Schemas shared by several tools
@@ -151,52 +153,6 @@ const PrivateSchema = z
   .describe(
     'A private v9 app, sealed for the network: required for imageAuth, secretEnvironment or telemetry. A private v8 app takes `enterprise` on flux_deploy_app.',
   );
-
-const SimpleComponentSchema = z.object({
-  name: z.string().optional(),
-  description: z.string().optional(),
-  image: z.string().describe('Docker image with an explicit tag.'),
-  ports: z
-    .array(
-      z.object({
-        containerPort: z.number().int(),
-        port: z
-          .number()
-          .int()
-          .optional()
-          .describe('Public port; auto-picked from 31000-39999 when omitted.'),
-        domain: z.string().optional(),
-      }),
-    )
-    .optional(),
-  env: z.union([z.record(z.string(), z.string()), z.array(z.string())]).optional(),
-  commands: z.array(z.string()).optional(),
-  dataPath: z
-    .string()
-    .optional()
-    .describe('Path inside the container to persist. Default "/data".'),
-  replicateData: z
-    .boolean()
-    .optional()
-    .describe('Replicate the data path across instances. Default true.'),
-  cpu: z.number().describe('Cores.'),
-  ram: z.number().int().describe('MB.'),
-  hdd: z.number().int().describe('GB.'),
-  repoauth: z.string().optional(),
-});
-
-const SimpleAppSchema = z.object({
-  name: z.string().describe('Unique app name.'),
-  description: z.string().optional(),
-  components: z.array(SimpleComponentSchema),
-  instances: z.number().int().optional().describe('Copies on distinct nodes. Default 3.'),
-  months: z.number().optional().describe('Term in network months. Default 1.'),
-  expireBlocks: z.number().int().optional().describe('Exact term in blocks; overrides months.'),
-  contacts: z.array(z.string()).optional(),
-  geolocation: z.array(z.string()).optional(),
-  nodes: z.array(z.string()).optional(),
-  staticip: z.boolean().optional(),
-});
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 
@@ -596,6 +552,18 @@ export interface ServerOptions {
    * memory for that call only and never logged or stored.
    */
   hosted?: boolean;
+  /**
+   * The Flux Cloud API key for this server instance. Hosted mode: the one the
+   * MCP request carried (Authorization: Bearer flx_...), never a server-side
+   * key. Local mode: defaults to FLUX_CLOUD_API_KEY.
+   */
+  cloudApiKey?: string | undefined;
+  /** Flux-Organization to send with every Flux Cloud API request. */
+  cloudOrganization?: string | undefined;
+  /** Tool groups to register; overrides config.toolsets. 'cloud-read' = cloud read tools only. */
+  toolsets?: Toolset[] | undefined;
+  /** Tests: a fetch for the Flux Cloud API and the cloud tools' FluxOS height read. */
+  fetchImpl?: typeof fetch;
 }
 
 const KeysShape = {
@@ -641,6 +609,13 @@ const LOCAL_INSTRUCTIONS =
   'All prices are Flux Cloud USD prices (converted to FLUX for payment). Always show the user the USD quote from ' +
   'flux_quote_app and get their agreement before calling flux_deploy_app with confirm=true, which spends FLUX.';
 
+const CLOUD_INSTRUCTIONS =
+  ' The cloud_* tools act for a Flux Cloud account with its API key (flx_...) and pay in USD from its balance; ' +
+  'they work for custodial accounts (e-mail, Google or Apple sign-in) too and are the recommended path when the ' +
+  'user has a Flux Cloud account. Start with cloud_whoami. Tools that spend or destroy return a preview first: show ' +
+  'it to the user and call again with confirm: true only after they agree. The flux_* tools are for users who hold ' +
+  'their own Flux ID and payment keys and pay in FLUX on-chain.';
+
 const HOSTED_INSTRUCTIONS =
   LOCAL_INSTRUCTIONS +
   ' This is the hosted server: it stores no keys. Read-only tools need none. Tools that sign or pay take ' +
@@ -650,10 +625,30 @@ const HOSTED_INSTRUCTIONS =
 
 export function createServer(baseConfig: Config, options: ServerOptions = {}): McpServer {
   const hosted = options.hosted === true;
+  const toolsets = options.toolsets ?? baseConfig.toolsets;
+  const fluxos = toolsets.includes('fluxos');
+  const cloud = toolsets.includes('cloud') || toolsets.includes('cloud-read');
+  const instructions =
+    (fluxos ? (hosted ? HOSTED_INSTRUCTIONS : LOCAL_INSTRUCTIONS) : '') +
+    (cloud ? CLOUD_INSTRUCTIONS : '');
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: hosted ? HOSTED_INSTRUCTIONS : LOCAL_INSTRUCTIONS },
+    { instructions: instructions.trim() },
   );
+
+  if (cloud) {
+    registerCloudTools(server, {
+      config: baseConfig,
+      hosted,
+      // Hosted: only the request's own key, never one from the environment.
+      apiKey: hosted ? options.cloudApiKey : (options.cloudApiKey ?? baseConfig.cloudApiKey),
+      organization:
+        options.cloudOrganization ?? (hosted ? undefined : baseConfig.cloudOrganization),
+      readOnly: !toolsets.includes('cloud'),
+      version: SERVER_VERSION,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    });
+  }
 
   /**
    * Register a tool whose handler receives the effective config: in hosted
@@ -664,6 +659,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     meta: { title: string; annotations: ToolAnnotations; description: string; inputSchema: S },
     handler: (args: z.infer<z.ZodObject<S>>, config: Config) => Promise<ToolResult>,
   ): void {
+    if (!fluxos) return;
     const inputSchema = (hosted ? { ...meta.inputSchema, ...KeysShape } : meta.inputSchema) as S;
     const callback = (async (args: unknown) => {
       const typed = args as z.infer<z.ZodObject<S>> & KeyArgs;

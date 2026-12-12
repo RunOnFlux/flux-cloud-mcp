@@ -12,6 +12,14 @@
  *
  * Both are optional: without them every read-only tool still works, and the
  * server can generate a fresh pair for the user.
+ *
+ * The Flux Cloud API tools (cloud_*) use a third, unrelated credential:
+ *
+ *   FLUX_CLOUD_API_KEY        A Flux Cloud API key (flx_...) made in the
+ *                             console. It acts for the account (or team) that
+ *                             made it, within its scopes, and pays from the
+ *                             account balance. Read only in stdio mode; the
+ *                             hosted server takes it per request instead.
  */
 
 import { Chain } from '@runonflux/flux-spec';
@@ -26,6 +34,16 @@ import {
 } from '@runonflux/flux-apps-sdk';
 
 /**
+ * Which groups of tools a server registers: fluxos (flux_*, own keys), cloud
+ * (cloud_*, Flux Cloud API key) or cloud-read (only the read cloud_* tools).
+ */
+export type Toolset = 'fluxos' | 'cloud' | 'cloud-read';
+export const ALL_TOOLSETS: readonly Toolset[] = ['fluxos', 'cloud'];
+const KNOWN_TOOLSETS: readonly Toolset[] = ['fluxos', 'cloud', 'cloud-read'];
+
+export const DEFAULT_CLOUD_API_URL = 'https://api.compute.runonflux.io/v1';
+
+/**
  * flux-apps-sdk's settings; the stats and rates services this server shows USD
  * prices and balances from; and the two keys it signs with.
  */
@@ -36,6 +54,20 @@ export interface Config extends FluxAppsSettings {
   appDomain: string | undefined;
   ownerWif: string | undefined;
   payerWif: string | undefined;
+  /** Flux Cloud API key (flx_...). Never logged; undefined in hosted mode. */
+  cloudApiKey: string | undefined;
+  /** Flux Cloud API base URL, ending in /v1. */
+  cloudApiUrl: string;
+  /**
+   * Optional organisation id sent as Flux-Organization. A key always acts for its
+   * own organisation; naming another makes the backend refuse with
+   * key_organization_mismatch, so this works as a guard against a wrong key.
+   */
+  cloudOrganization: string | undefined;
+  /** Registers cloud_request_withdrawal. Off unless FLUX_CLOUD_ENABLE_WITHDRAWALS=1. */
+  cloudWithdrawals: boolean;
+  /** Tool groups to register (FLUX_MCP_TOOLSETS, comma separated). Both by default. */
+  toolsets: Toolset[];
 }
 
 /** Mainnet's shared app domain. */
@@ -44,6 +76,16 @@ export const MAINNET_APP_DOMAIN = 'app.runonflux.io';
 function optional(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+export function parseToolsets(value: string | undefined): Toolset[] {
+  const wanted = optional(value)
+    ?.split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  if (!wanted || !wanted.length) return [...ALL_TOOLSETS];
+  const known = KNOWN_TOOLSETS.filter((t) => wanted.includes(t));
+  return known.length ? known : [...ALL_TOOLSETS];
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -64,6 +106,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appDomain:
       optional(env.FLUX_APP_DOMAIN) ?? (chain === Chain.MAIN ? MAINNET_APP_DOMAIN : undefined),
     chain,
+    cloudApiKey: optional(env.FLUX_CLOUD_API_KEY),
+    cloudApiUrl: (optional(env.FLUX_CLOUD_API_URL) ?? DEFAULT_CLOUD_API_URL).replace(/\/+$/, ''),
+    cloudOrganization: optional(env.FLUX_CLOUD_ORGANIZATION),
+    cloudWithdrawals: /^(1|true|yes)$/i.test(optional(env.FLUX_CLOUD_ENABLE_WITHDRAWALS) ?? ''),
+    toolsets: parseToolsets(env.FLUX_MCP_TOOLSETS),
   };
 }
 

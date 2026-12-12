@@ -309,7 +309,7 @@
   resolved "https://registry.yarnpkg.com/@noble/secp256k1/-/secp256k1-3.2.0.tgz#66d1f7857a223ef1416f4de988278a39aa57e816"
   integrity sha512-Z3ZAWOTxJ0EuTuZTi7Y69iK7GgrLHh8sgm45lVDhg/b3Nk1TpAiKhick2KkZisHuupeepSkyIydN/J459SdX1w==
 
-"@runonflux/flux-apps-sdk@^0.6.0":
+"@runonflux/flux-apps-sdk@0.6.0":
   version "0.6.0"
   resolved "https://registry.yarnpkg.com/@runonflux/flux-apps-sdk/-/flux-apps-sdk-0.6.0.tgz#26e6d4d0d2e4c3bd4a048c6a7add80003356290b"
   integrity sha512-Gq7BlHWxrzVMRnHeJaMXnNDm3ewRa6hYo38b2SrdFsyB69+ox1CYyqm1B2GlfB0AjlQrAlFIDvE5OW/YXCcl0g==
@@ -325,7 +325,7 @@
   resolved "https://registry.yarnpkg.com/@runonflux/flux-region-map/-/flux-region-map-1.3.1.tgz#5cff659b36f0a7c3bf1120a7f51f1e1b4f6dbcdc"
   integrity sha512-vPQDYKj9u03bXOjt+JzxdRjRlldJzX1zLZaIihW2wy8WfHgnHZQ3kboogqsEt3eQn0PKc1mJnTSIDo594y8eFw==
 
-"@runonflux/flux-spec-backend@^3.0.0", "@runonflux/flux-spec-backend@^3.0.1":
+"@runonflux/flux-spec-backend@3.0.1", "@runonflux/flux-spec-backend@^3.0.0":
   version "3.0.1"
   resolved "https://registry.yarnpkg.com/@runonflux/flux-spec-backend/-/flux-spec-backend-3.0.1.tgz#0609c19f302635765fdb5f4c1a8f3225d61ba41c"
   integrity sha512-qtLBVUlu1EpzdVbygr1ifDGP7UHDTdKv6nOLG+1qDZ8ebQS2U7qB2yPAJn7bLGvKC1U3JtVJabHOzi/qGyj0Yg==
@@ -335,7 +335,7 @@
     "@runonflux/flux-region-map" "^1.3.0"
     "@runonflux/flux-spec" "^3.0.0"
 
-"@runonflux/flux-spec-crypto@^3.0.0":
+"@runonflux/flux-spec-crypto@3.0.0", "@runonflux/flux-spec-crypto@^3.0.0":
   version "3.0.0"
   resolved "https://registry.yarnpkg.com/@runonflux/flux-spec-crypto/-/flux-spec-crypto-3.0.0.tgz#042fcd38b8127c9102fa61a30a944a66f9a7ee48"
   integrity sha512-M1SGa0AXiYmNi2+4kJ3sDwxbmMDNlP6OvjheLq30qgmNhff0YUkG3TxBKtfTX4FUcQNwYUDpW32tCCgCnmoZ7w==
@@ -346,7 +346,7 @@
     "@noble/hashes" "^2.2.0"
     "@runonflux/flux-spec" "^3.0.0"
 
-"@runonflux/flux-spec-policy@^3.0.0":
+"@runonflux/flux-spec-policy@3.0.0", "@runonflux/flux-spec-policy@^3.0.0":
   version "3.0.0"
   resolved "https://registry.yarnpkg.com/@runonflux/flux-spec-policy/-/flux-spec-policy-3.0.0.tgz#af91a2079f3ea5dae3b76d15fd9b66f50fa79c38"
   integrity sha512-8MbbT/tppNx4ND5XFZ/5WiCeDOS0rEDCdt/M6jSJ/C6WbrtrmFiMF6GAkvzMR405WQSeN1yzm20be4jIo3Ioqg==
@@ -354,7 +354,7 @@
     "@runonflux/flux-spec" "^3.0.0"
     ajv "^8.18.0"
 
-"@runonflux/flux-spec@^3.0.0", "@runonflux/flux-spec@^3.0.2":
+"@runonflux/flux-spec@3.0.2", "@runonflux/flux-spec@^3.0.0":
   version "3.0.2"
   resolved "https://registry.yarnpkg.com/@runonflux/flux-spec/-/flux-spec-3.0.2.tgz#a09d8d3646ec9390932b17687cf8d4eec199a5f0"
   integrity sha512-aowlIYyICTe879tqfwa785SyZ9Lmfg0y45yYylCpthQ8KJ5rODfHvxsbqXy8g5pjauRlBj3v00DkFKwOoI38RA==
