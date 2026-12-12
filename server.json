@@ -2,13 +2,13 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.RunOnFlux/flux-cloud-mcp",
   "title": "Flux Cloud",
-  "description": "Deploy, pay for and manage apps on Flux Cloud, the decentralized cloud. Prices in USD.",
+  "description": "Deploy and manage apps, GPU rentals and serverless endpoints on Flux Cloud, priced in USD.",
   "repository": {
     "url": "https://github.com/RunOnFlux/flux-cloud-mcp",
     "source": "github"
   },
   "websiteUrl": "https://runonflux.com",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "remotes": [
     {
       "type": "streamable-http",
@@ -19,12 +19,19 @@
     {
       "registryType": "npm",
       "identifier": "@runonflux/flux-cloud-mcp",
-      "version": "0.2.9",
+      "version": "0.3.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
+        {
+          "name": "FLUX_CLOUD_API_KEY",
+          "description": "Flux Cloud API key (flx_...) from cloud.runonflux.com/account#api-keys. Enables the cloud_* tools; works for custodial accounts.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
         {
           "name": "FLUX_ID_PRIVATE_KEY",
           "description": "WIF private key of the Flux ID that owns your apps. Optional; read-only tools work without it. flux_generate_keys creates one.",

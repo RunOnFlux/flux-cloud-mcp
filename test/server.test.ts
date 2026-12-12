@@ -19,8 +19,13 @@ async function listTools(hosted: boolean) {
 
 for (const hosted of [false, true]) {
   test(`every tool says whether it is read-only or changes apps (${hosted ? 'hosted' : 'local'})`, async () => {
-    const tools = await listTools(hosted);
+    const all = await listTools(hosted);
+    const tools = all.filter((t) => t.name.startsWith('flux_'));
     assert.equal(tools.length, 15);
+    assert.ok(
+      all.some((t) => t.name === 'cloud_whoami'),
+      'cloud tools are on by default',
+    );
     for (const tool of tools) {
       const changes = SPENDING_OR_CHANGING.includes(tool.name);
       assert.equal(tool.annotations?.readOnlyHint, !changes, tool.name);
@@ -28,3 +33,23 @@ for (const hosted of [false, true]) {
     }
   });
 }
+
+test('FLUX_MCP_TOOLSETS picks the tool groups', async () => {
+  const only = async (value: string) => {
+    const server = createServer(loadConfig({ FLUX_MCP_TOOLSETS: value }));
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '0' });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const { tools } = await client.listTools();
+    await client.close();
+    return tools.map((t) => t.name);
+  };
+  const fluxos = await only('fluxos');
+  assert.ok(fluxos.every((n) => n.startsWith('flux_')));
+  const cloud = await only('cloud');
+  assert.ok(cloud.every((n) => n.startsWith('cloud_')));
+  assert.ok(cloud.includes('cloud_deploy_app'));
+  const read = await only('cloud-read');
+  assert.ok(!read.includes('cloud_deploy_app'));
+  assert.ok(read.includes('cloud_list_apps'));
+});

@@ -1,8 +1,8 @@
 {
   "name": "flux-cloud",
   "displayName": "Flux Cloud",
-  "version": "0.2.9",
-  "description": "Deploy, pay for and manage apps on Flux Cloud, the decentralized cloud. Prices in USD.",
+  "version": "0.3.0",
+  "description": "Deploy, pay for and manage apps, GPU rentals and serverless endpoints on Flux Cloud, the decentralized cloud. Works with a Flux Cloud API key. Prices in USD.",
   "author": {
     "name": "Flux"
   },
