@@ -7,7 +7,7 @@ Two groups of tools:
 - **Flux Cloud API tools (`cloud_*`)** act for a Flux Cloud account with its API key (`flx_...`) and pay in USD from the account balance. They work for custodial accounts (e-mail, Google or Apple sign-in). This is the recommended path.
 - **FluxOS tools (`flux_*`)** sign with your own Flux ID key and pay in FLUX on-chain from your own payment key. No Flux Cloud account involved.
 
-Flux Cloud tools: 27 read, 25 write. FluxOS tools: 15.
+Flux Cloud tools: 27 read, 25 write. FluxOS tools: 25.
 
 ## Flux Cloud API tools: read
 
@@ -749,7 +749,7 @@ No arguments.
 
 ### `flux_get_pricing`
 
-**Get the Flux Cloud rate card.** Returns the current USD rate card, the live FLUX/USD rate, the pay-in-FLUX discount and instant USD estimates for a few reference sizes. Use flux_quote_app for the exact price of a specific app.
+**Get the Flux Cloud rate card.** Returns the rate card in force and the network's price for a few reference sizes: under v9 the on-chain rates, FLUX/USD rate and price modifiers, under v8 the USD rate card. Use flux_quote_app for the exact price of a specific app.
 
 _read only_
 
@@ -757,34 +757,35 @@ No arguments.
 
 ### `flux_build_spec`
 
-**Build a Flux app specification from a simple description.** Turns images, ports, resources and a term into a complete, correctly formatted v8 specification, with public ports auto-picked and data replication enabled. Returns the spec plus local validation errors and warnings.
+**Build a Flux app specification from a simple description.** Turns images, ports, resources and a term into a complete v8 specification, with public ports auto-picked and data replication enabled. Returns the spec plus local validation errors and warnings. Once the network accepts v9 it refuses: write a v9 document as flux://guide/spec-format-v9 describes.
 
 _read only_
 
-| Argument       | Type     | Required | Description                                                                         |
-| -------------- | -------- | -------- | ----------------------------------------------------------------------------------- |
-| `name`         | string   | yes      | Unique app name: letters, digits, inner hyphens. Not starting with "flux" or "zel". |
-| `description`  | string   | no       |                                                                                     |
-| `components`   | object[] | yes      |                                                                                     |
-| `instances`    | integer  | no       | Copies on distinct nodes. Default 3.                                                |
-| `months`       | number   | no       | Term in network months (88000 blocks each). Default 1.                              |
-| `expireBlocks` | integer  | no       | Exact term in blocks; overrides months.                                             |
-| `contacts`     | string[] | no       |                                                                                     |
-| `geolocation`  | string[] | no       |                                                                                     |
-| `nodes`        | string[] | no       |                                                                                     |
-| `staticip`     | boolean  | no       |                                                                                     |
-| `owner`        | string   | no       | Flux ID that will own the app. Defaults to the configured or passed key.            |
+| Argument       | Type     | Required | Description                                                              |
+| -------------- | -------- | -------- | ------------------------------------------------------------------------ |
+| `name`         | string   | yes      | Unique app name.                                                         |
+| `description`  | string   | no       |                                                                          |
+| `components`   | object[] | yes      |                                                                          |
+| `instances`    | integer  | no       | Copies on distinct nodes. Default 3.                                     |
+| `months`       | number   | no       | Term in network months. Default 1.                                       |
+| `expireBlocks` | integer  | no       | Exact term in blocks; overrides months.                                  |
+| `contacts`     | string[] | no       |                                                                          |
+| `geolocation`  | string[] | no       |                                                                          |
+| `nodes`        | string[] | no       |                                                                          |
+| `staticip`     | boolean  | no       |                                                                          |
+| `owner`        | string   | no       | Flux ID that will own the app. Defaults to the configured or passed key. |
 
 ### `flux_validate_spec`
 
-**Validate a specification locally and on the network.** Runs the local rule checks, then asks a FluxOS node to verify the specification exactly as it would at registration (image reachable, architecture, ports, name availability). Returns the node-formatted spec on success.
+**Validate a specification locally and on the network.** Runs the local rule checks, then asks a FluxOS node to verify the specification exactly as it would at registration (image reachable, architecture, ports, name availability). Returns the spec in the form its owner signs.
 
 _read only_
 
-| Argument  | Type    | Required | Description                   |
-| --------- | ------- | -------- | ----------------------------- |
-| `spec`    | object  | yes      |                               |
-| `network` | boolean | no       | Also verify on a FluxOS node. |
+| Argument  | Type      | Required | Description                                                                                                                                               |
+| --------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spec`    | object \\ | object   | yes                                                                                                                                                       | A v8 document, or a v9 one once the network accepts v9 (flux_get_network_info says which). |
+| `private` | boolean   | no       | A private v9 app, sealed for the network: required for imageAuth, secretEnvironment or telemetry. A private v8 app takes `enterprise` on flux_deploy_app. |
+| `network` | boolean   | no       | Also verify on a FluxOS node.                                                                                                                             |
 
 ### `flux_quote_app`
 
@@ -792,21 +793,24 @@ _read only_
 
 _read only_
 
-| Argument | Type   | Required | Description |
-| -------- | ------ | -------- | ----------- |
-| `spec`   | object | yes      |             |
+| Argument  | Type      | Required | Description                                                                                                                                               |
+| --------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spec`    | object \\ | object   | yes                                                                                                                                                       | A v8 document, or a v9 one once the network accepts v9 (flux_get_network_info says which). |
+| `private` | boolean   | no       | A private v9 app, sealed for the network: required for imageAuth, secretEnvironment or telemetry. A private v8 app takes `enterprise` on flux_deploy_app. |
 
 ### `flux_deploy_app`
 
-**Deploy (register or update) an app and pay for it.** Validates the specification on a node, quotes it, and with confirm=true signs it with the Flux ID, broadcasts it and pays the quoted FLUX from the payment address. Without confirm it only returns the plan (price, balance, warnings) and spends nothing. Registers a new name or updates an existing app of the same owner. Then call flux_wait_for_app with the returned txid.
+**Deploy (register or update) an app and pay for it.** Validates the specification on a node, quotes it, and with confirm=true signs it with the Flux ID, broadcasts it and pays the quoted FLUX from the payment address. Without confirm it only returns the plan (price, balance, warnings) and spends nothing. Registers a new name or updates an existing app of the same owner. An update keeps the app's current end date, so a change that buys nothing is free and the network pays it; with renew=true it buys the spec's term from now instead. Then call flux_wait_for_app with the returned txid.
 
 _changes apps or spends FLUX_
 
-| Argument     | Type    | Required | Description                                                                                                                                                                    |
-| ------------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `spec`       | object  | yes      |                                                                                                                                                                                |
-| `enterprise` | object  | no       | Make the app private: these components and contacts are encrypted so only the nodes running the app can read them. When set, spec.compose should be [] and spec.enterprise "". |
-| `confirm`    | boolean | no       | Set true to actually sign, broadcast and pay.                                                                                                                                  |
+| Argument     | Type      | Required | Description                                                                                                                                                                    |
+| ------------ | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `spec`       | object \\ | object   | yes                                                                                                                                                                            | A v8 document, or a v9 one once the network accepts v9 (flux_get_network_info says which). |
+| `private`    | boolean   | no       | A private v9 app, sealed for the network: required for imageAuth, secretEnvironment or telemetry. A private v8 app takes `enterprise` on flux_deploy_app.                      |
+| `enterprise` | object    | no       | Make the app private: these components and contacts are encrypted so only the nodes running the app can read them. When set, spec.compose should be [] and spec.enterprise "". |
+| `renew`      | boolean   | no       | For an update: true buys the spec's term from now; false keeps the app's current end date. A new app always buys its spec's term.                                              |
+| `confirm`    | boolean   | no       | Set true to actually sign, broadcast and pay.                                                                                                                                  |
 
 ### `flux_wait_for_app`
 
@@ -870,21 +874,154 @@ _read only_
 
 ### `flux_control_app`
 
-**Restart, redeploy or remove app instances.** restart: restarts containers. redeploy: pulls the image again and recreates containers (hard=true also wipes data). remove: uninstalls from nodes; the registration stays and the network re-spawns it elsewhere, so use flux_cancel_app to stop paying. Scope is one node (nodeIp) or every node running the app (global). Requires the owner key.
+**Start, stop, restart, redeploy or remove app instances.** start / stop: starts or stops containers; a stopped app stays stopped until started. restart: restarts containers. redeploy: pulls the image again and recreates containers (hard=true also wipes data); with component, only that component on one node. remove: uninstalls from nodes; the registration stays and the network re-spawns it elsewhere, so use flux_cancel_app to stop paying. Scope is one node (nodeIp) or every node running the app (global). Requires the owner key.
 
 _changes apps or spends FLUX_
 
-| Argument | Type         | Required      | Description                                                                                                               |
-| -------- | ------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `name`   | string       | yes           |                                                                                                                           |
-| `action` | "restart" \\ | "redeploy" \\ | "remove"                                                                                                                  | yes |     |
-| `scope`  | "node" \\    | "global"      | no                                                                                                                        |     |
-| `nodeIp` | string       | no            | ip[:port] of one of the app's running instances. Required for scope=node; also the node a global command is sent through. |
-| `hard`   | boolean      | no            | For redeploy: also delete the app data.                                                                                   |
+| Argument    | Type       | Required  | Description                                                                                                               |
+| ----------- | ---------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `name`      | string     | yes       |                                                                                                                           |
+| `action`    | "start" \\ | "stop" \\ | "restart" \\                                                                                                              | "redeploy" \\ | "remove" | yes |     |
+| `component` | string     | no        | redeploy: only this component, on one node (scope=node).                                                                  |
+| `scope`     | "node" \\  | "global"  | no                                                                                                                        |               |
+| `nodeIp`    | string     | no        | ip[:port] of one of the app's running instances. Required for scope=node; also the node a global command is sent through. |
+| `hard`      | boolean    | no        | For redeploy: also delete the app data.                                                                                   |
+
+### `flux_exec_in_app`
+
+**Run a command inside a running container.** Runs a command in one instance's container (docker exec, no shell unless you call one: ["sh", "-c", "..."]) and returns its output. It acts on that instance only. Requires the owner key.
+
+_changes apps or spends FLUX_
+
+| Argument    | Type     | Required | Description                                                                 |
+| ----------- | -------- | -------- | --------------------------------------------------------------------------- |
+| `name`      | string   | yes      |                                                                             |
+| `component` | string   | no       | Component name for multi-component apps.                                    |
+| `nodeIp`    | string   | no       | ip[:port] of one of the app's running instances; defaults to the first one. |
+| `command`   | string[] | yes      | Program and arguments, e.g. ["ls", "-la", "/data"].                         |
+| `env`       | string[] | no       | Extra "KEY=value" variables for this command.                               |
+
+### `flux_inspect_app`
+
+**Inspect a running container: its state, processes or changed files.** inspect: the container state, restarts, image, command, ports, mounts and resource limits (its environment is left out, as it may hold secrets). processes: the processes running in it. changes: the files changed since the container was created. One instance; requires the owner key.
+
+_read only_
+
+| Argument    | Type         | Required       | Description                                                                 |
+| ----------- | ------------ | -------------- | --------------------------------------------------------------------------- |
+| `name`      | string       | yes            |                                                                             |
+| `component` | string       | no             | Component name for multi-component apps.                                    |
+| `nodeIp`    | string       | no             | ip[:port] of one of the app's running instances; defaults to the first one. |
+| `view`      | "inspect" \\ | "processes" \\ | "changes"                                                                   | no  |     |
+
+### `flux_get_install_errors`
+
+**Why an app is not running: install errors by node.** The errors nodes reported when they tried to install the app, newest first, with the node and the spec hash each tried. Empty when no node failed. Needs no key.
+
+_read only_
+
+| Argument | Type   | Required | Description |
+| -------- | ------ | -------- | ----------- |
+| `name`   | string | yes      |             |
+
+### `flux_check_placement`
+
+**Check where an app can be placed before deploying it.** Asks the network how many nodes and independent fault domains can hold an app of this size, instance count and geolocation, whether the instance count is satisfiable, and the geolocation it evaluated. Takes the same v8 spec as flux_deploy_app (instances, geolocation, compose). Requires the owner key (a signed-in Flux ID).
+
+_read only_
+
+| Argument | Type   | Required | Description |
+| -------- | ------ | -------- | ----------- |
+| `spec`   | object | yes      |             |
+
+### `flux_get_app_history`
+
+**An app's message history: registration and every update.** Every permanent message for the app, oldest first: registration or update, block height, time, owner, spec version and term. Shows when an app changed hands or was renewed. Needs no key.
+
+_read only_
+
+| Argument | Type   | Required | Description |
+| -------- | ------ | -------- | ----------- |
+| `name`   | string | yes      |             |
+
+### `flux_read_app_files`
+
+**List or read files in an app's volume.** list: the entries of a folder in one component's data volume on one instance ('' is the volume root; its appdata folder is what the container sees at its data path, e.g. appdata/x is /data/x). read: a file's content, as text when it is text and base64 otherwise, up to 1 MB; larger files need localPath, where it is saved on this machine (not in hosted mode). Requires the owner key.
+
+_read only_
+
+| Argument    | Type      | Required | Description                                                                 |
+| ----------- | --------- | -------- | --------------------------------------------------------------------------- |
+| `name`      | string    | yes      |                                                                             |
+| `component` | string    | no       | Component name for multi-component apps.                                    |
+| `nodeIp`    | string    | no       | ip[:port] of one of the app's running instances; defaults to the first one. |
+| `action`    | "list" \\ | "read"   | yes                                                                         |     |
+| `path`      | string    | no       | Folder (list) or file (read), relative to the volume root.                  |
+| `localPath` | string    | no       | read: save the file here on this machine.                                   |
+
+### `flux_change_app_files`
+
+**Write, create, rename, move or delete files in an app's volume.** Changes one component's data volume on one instance; paths are from the volume root, whose appdata folder is what the container sees at its data path (appdata/x is /data/x). write: puts a file at path from content (text, or base64 with encoding=base64) or from localPath on this machine (not in hosted mode). mkdir: creates a folder. rename: gives path a new name in its folder. move: moves path to destination (overwrite to replace what is there). remove: deletes a file or folder. A replicated volume (r:/g:) carries the change to the other instances. Requires the owner key.
+
+_changes apps or spends FLUX_
+
+| Argument      | Type       | Required   | Description                                                                 |
+| ------------- | ---------- | ---------- | --------------------------------------------------------------------------- |
+| `name`        | string     | yes        |                                                                             |
+| `component`   | string     | no         | Component name for multi-component apps.                                    |
+| `nodeIp`      | string     | no         | ip[:port] of one of the app's running instances; defaults to the first one. |
+| `action`      | "write" \\ | "mkdir" \\ | "rename" \\                                                                 | "move" \\                      | "remove" | yes |     |
+| `path`        | string     | yes        | The file or folder, relative to the volume root.                            |
+| `content`     | string     | no         | write: the file content.                                                    |
+| `encoding`    | "utf8" \\  | "base64"   | no                                                                          | write: how content is encoded. |
+| `localPath`   | string     | no         | write: upload this file from this machine.                                  |
+| `newName`     | string     | no         | rename: the new name, without a folder.                                     |
+| `destination` | string     | no         | move: where path goes.                                                      |
+| `overwrite`   | boolean    | no         | move: replace an existing destination.                                      |
+
+### `flux_backup_app`
+
+**Back up an app's data on a node, and list, download or delete those backups.** create: archives each named component's volume on one instance into backup_<component>.tar.gz on that node (the component is paused while it is archived). list: the backups on that node. download: saves a component's backup to localPath on this machine (not in hosted mode). remove: deletes a component's backup from the node. Restore with flux_restore_app. Requires the owner key.
+
+_changes apps or spends FLUX_
+
+| Argument     | Type        | Required  | Description                                                                 |
+| ------------ | ----------- | --------- | --------------------------------------------------------------------------- |
+| `name`       | string      | yes       |                                                                             |
+| `nodeIp`     | string      | no        | ip[:port] of one of the app's running instances; defaults to the first one. |
+| `action`     | "create" \\ | "list" \\ | "download" \\                                                               | "remove" | yes |     |
+| `components` | string[]    | no        | Components to act on; defaults to every component of the app.               |
+| `localPath`  | string      | no        | download: where to save the archive (one component).                        |
+
+### `flux_restore_app`
+
+**Restore an app's data from a backup.** Replaces each named component's volume on one instance with a backup archive (.tar.gz of the volume). from=local: the backup flux_backup_app made on that node. from=remote: an archive at a URL per component. from=upload: an archive from localPath on this machine (not in hosted mode; one component). A replicated volume (r:/g:) carries the restored data to the other instances. Requires the owner key.
+
+_changes apps or spends FLUX_
+
+| Argument     | Type       | Required    | Description                                                                 |
+| ------------ | ---------- | ----------- | --------------------------------------------------------------------------- |
+| `name`       | string     | yes         |                                                                             |
+| `nodeIp`     | string     | no          | ip[:port] of one of the app's running instances; defaults to the first one. |
+| `from`       | "local" \\ | "remote" \\ | "upload"                                                                    | yes |     |
+| `components` | object[]   | yes         |                                                                             |
+| `localPath`  | string     | no          | from=upload: the archive to upload.                                         |
+
+### `flux_transfer_app`
+
+**Hand an app to another Flux ID.** Updates the app so that newOwner owns it, keeping its specification and end date. The configured owner key signs; once the network accepts the update only newOwner can update or cancel the app, and each node lets newOwner control its instance once it has applied the update, within minutes. A private app is resealed for the new owner. With confirm=true this signs and pays the update (usually free); without it, returns the plan.
+
+_changes apps or spends FLUX_
+
+| Argument   | Type    | Required | Description                        |
+| ---------- | ------- | -------- | ---------------------------------- |
+| `name`     | string  | yes      |                                    |
+| `newOwner` | string  | yes      | The Flux ID that will own the app. |
+| `confirm`  | boolean | no       |                                    |
 
 ### `flux_cancel_app`
 
-**Cancel an app (stop it and stop paying).** Ends an app early by updating its term so it expires within about an hour. The network then uninstalls it everywhere. With confirm=true this signs and pays the (usually minimal) update; without it, returns the plan.
+**Cancel an app (stop it and stop paying).** Ends an app early with the update its specification names as its cancellation: the shortest term the network sells. The network then uninstalls it everywhere. A private app is read and resealed with the owner key. With confirm=true this signs and pays the (usually minimal) update; without it, returns the plan.
 
 _changes apps or spends FLUX_
 

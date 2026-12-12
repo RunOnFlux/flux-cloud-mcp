@@ -16,7 +16,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -49,12 +49,16 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.0",
-    "@runonflux/utxo-lib": "1.0.5",
-    "bitcoinjs-message": "2.2.0",
+    "@runonflux/flux-apps-sdk": "0.6.0",
+    "@runonflux/flux-spec": "3.0.2",
+    "@runonflux/flux-spec-backend": "3.0.1",
+    "@runonflux/flux-spec-crypto": "3.0.0",
+    "@runonflux/flux-spec-policy": "3.0.0",
     "zod": "4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@runonflux/utxo-lib": "1.0.5",
     "@types/node": "24.13.4",
     "eslint": "10.10.0",
     "eslint-config-prettier": "10.1.8",

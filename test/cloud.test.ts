@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createServer, type ServerOptions } from '../src/server.js';
-import { generateIdentity, verifyMessage } from '../src/keys.js';
+import { generateIdentity, signMessage } from '@runonflux/flux-apps-sdk';
 import { cloudKeyFrom } from '../src/cloud/http-auth.js';
 import { keyLabel, redact } from '../src/cloud/redact.js';
 import { apiRequestAllowed } from '../src/cloud/tools.js';
@@ -13,6 +13,8 @@ import { apiRequestAllowed } from '../src/cloud/tools.js';
 const KEY = `flx_${'ab12'.repeat(8)}_${'S3cretPart-'.repeat(5)}`;
 const OTHER_KEY = `flx_${'cd34'.repeat(8)}_${'0therSecret_'.repeat(5)}`;
 const BASE = 'https://cloud.test/v1';
+/** A chain height before v9: specs built from `app` are v8. */
+const HEIGHT = 2900000;
 
 interface Call {
   method: string;
@@ -265,6 +267,7 @@ test('every spending or destroying tool previews without confirm', async () => {
       autoRenew: {},
     },
     'POST /apps/quote': { kind: 'register', priceUsd: 3.5, expireBlocks: 88000 },
+    'GET /daemon/getinfo': { status: 'success', data: { blocks: HEIGHT } },
     'GET /app-identities': {
       sso: null,
       org: '1TeamZelid',
@@ -310,6 +313,7 @@ test('every spending or destroying tool previews without confirm', async () => {
 
 test('deploy with signer auto uses the custodial team identity when there is one', async () => {
   const { impl, calls } = mockFetch({
+    'GET /daemon/getinfo': { status: 'success', data: { blocks: HEIGHT } },
     'GET /app-identities': {
       sso: null,
       org: '1TeamZelid',
@@ -353,6 +357,7 @@ test('a wallet operation is signed with the local Flux ID when it is the one ask
   let signature = '';
   const message = 'fluxappregister1{"name":"web"}1700000000000';
   const { impl } = mockFetch({
+    'GET /daemon/getinfo': { status: 'success', data: { blocks: HEIGHT } },
     'GET /app-identities': { sso: null, org: null, usersToExtend: [], depositAddress: 't1x' },
     'POST /apps': () => ({
       status: 201,
@@ -382,7 +387,8 @@ test('a wallet operation is signed with the local Flux ID when it is the one ask
   });
   assert.equal(r.isError, false, r.text);
   assert.equal((r.json.operation as Record<string, unknown>).state, 'signed');
-  assert.ok(verifyMessage(message, id.zelid, signature));
+  // Bitcoin message signatures are deterministic (RFC 6979): the same key and message sign the same.
+  assert.equal(signature, signMessage(message, id.wif));
   assert.ok(!r.text.includes(id.wif));
   await client.close();
 });

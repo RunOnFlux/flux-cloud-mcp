@@ -18,9 +18,9 @@ import type { McpServer, ToolCallback } from '@modelcontextprotocol/sdk/server/m
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Config } from '../config.js';
-import { identityFromWif, signMessage } from '../keys.js';
+import { identityFromWif, signMessage } from '@runonflux/flux-apps-sdk';
 import { SimpleAppSchema } from '../schemas.js';
-import { buildSpecification, validateSpecification, type AppSpec } from '../spec.js';
+import { buildSpecification, v9Active, validateSpecification, type TermStart } from '../spec.js';
 import { API_KEYS_PAGE, CloudApiError, CloudClient, seg, type Scope } from './client.js';
 import { redact, redactWith } from './redact.js';
 import {
@@ -50,6 +50,7 @@ export interface CloudToolsOptions {
   /** Register only the read tools. */
   readOnly: boolean;
   version: string;
+  /** Tests: a fetch for the Flux Cloud API and the FluxOS height read. */
   fetchImpl?: typeof fetch;
 }
 
@@ -233,6 +234,8 @@ export function registerCloudTools(server: McpServer, options: CloudToolsOptions
     userAgent: `flux-cloud-mcp/${options.version}`,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   });
+  // FluxOS reads (the chain height a built spec's term starts at) use the same fetch.
+  const fluxFetch = options.fetchImpl ?? fetch;
   // The local Flux ID may sign wallet-signed operations; the hosted server never holds one.
   const localWif = hosted ? undefined : config.ownerWif;
   const localZelid = (() => {
@@ -300,8 +303,23 @@ export function registerCloudTools(server: McpServer, options: CloudToolsOptions
     return { sso: r.sso ?? null, org: r.org ?? null };
   }
 
+  /** Where a new term starts: the configured chain at the FluxOS API's current height. */
+  async function termStart(): Promise<TermStart> {
+    const res = await fluxFetch(`${config.apiUrl}/daemon/getinfo`, {
+      signal: AbortSignal.timeout(20000),
+    });
+    const body = (await res.json().catch(() => ({}))) as { data?: { blocks?: unknown } };
+    const height = Number(body.data?.blocks);
+    if (!res.ok || !Number.isInteger(height) || height <= 0)
+      throw new Error('Could not read the Flux chain height from the FluxOS API; try again.');
+    return { chain: config.chain, height };
+  }
+
   /** The specification to send: a raw one, or one built from the simple form. */
-  function specFrom(args: { app?: unknown; spec?: Obj | undefined }, owner: string): Obj {
+  async function specFrom(
+    args: { app?: unknown; spec?: Obj | undefined },
+    owner: string,
+  ): Promise<Obj> {
     if (args.spec && args.app) throw new Error('Give either app or spec, not both.');
     if (args.spec) {
       const spec = { ...args.spec };
@@ -309,15 +327,20 @@ export function registerCloudTools(server: McpServer, options: CloudToolsOptions
       return spec;
     }
     if (!args.app) throw new Error('Describe the app with `app` or give a full `spec`.');
-    const built = buildSpecification({
-      ...(args.app as z.infer<typeof SimpleAppSchema>),
-      owner,
-    });
+    const start = await termStart();
+    if (v9Active(start))
+      throw new Error(
+        `The network accepts v9 specs from height ${start.height}: write a v9 document as flux://guide/spec-format-v9 describes and pass it as \`spec\`.`,
+      );
+    const built = buildSpecification(
+      { ...(args.app as z.infer<typeof SimpleAppSchema>), owner },
+      start,
+    );
     // Local checks need an owner; an empty one is filled in by the custodial signer.
-    const errors = validateSpecification({
-      ...built,
-      owner: owner || localZelid || '1',
-    } as AppSpec).filter((e) => !/owner/i.test(e));
+    const errors = validateSpecification(
+      { ...built, owner: owner || localZelid || '1' } as typeof built,
+      start,
+    ).filter((e) => !/owner/i.test(e));
     if (errors.length) throw new Error(`The app specification is not valid: ${errors.join('; ')}`);
     return built as unknown as Obj;
   }
@@ -657,7 +680,7 @@ export function registerCloudTools(server: McpServer, options: CloudToolsOptions
       },
     },
     async ({ app, spec, kind }) => {
-      const body = specFrom({ app, spec }, '');
+      const body = await specFrom({ app, spec }, '');
       const q = await client.post<Obj>('/apps/quote', { spec: body, kind }, { scope: 'deploy' });
       return pick(q, ['kind', 'priceUsd', 'priceFlux', 'expireBlocks']);
     },
@@ -1209,7 +1232,7 @@ export function registerCloudTools(server: McpServer, options: CloudToolsOptions
           'Pass owner (a Flux ID from ZelCore or SSP, or flux_generate_keys), or set FLUX_ID_PRIVATE_KEY so this server signs. ' +
             "Apps owned by a person's own custodial ID (e-mail, Google or Apple sign-in) can only be deployed in the console for now.",
         );
-      const body = specFrom({ app, spec }, walletOwner);
+      const body = await specFrom({ app, spec }, walletOwner);
       if (!confirm) {
         const [quote, balance] = await Promise.all([
           client.post<Obj>('/apps/quote', { spec: body, kind: 'register' }, { scope: 'deploy' }),
@@ -1259,7 +1282,7 @@ export function registerCloudTools(server: McpServer, options: CloudToolsOptions
       const owner = (current.owner ?? {}) as Obj;
       const ownerKind = String(owner.kind ?? 'wallet');
       const chosen = signer === 'auto' ? (ownerKind as 'org' | 'wallet' | 'sso') : signer;
-      const body = specFrom({ app, spec }, String(owner.address ?? ''));
+      const body = await specFrom({ app, spec }, String(owner.address ?? ''));
       if (String(body.name ?? '').toLowerCase() !== name.toLowerCase())
         throw new Error(`The specification is for "${String(body.name)}", not "${name}".`);
       if (!confirm) {
