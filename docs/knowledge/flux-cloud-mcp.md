@@ -99,7 +99,7 @@ Machine rentals, volumes, reservations and serverless endpoints need no signatur
 ## Examples of what to ask
 
 - "What is my Flux Cloud balance and how many days does it cover?"
-- "Find the cheapest RTX 4090 in Europe with at least 24 GB VRAM and rent it with the PyTorch template. Show me the price first."
+- "Show me RTX 4090 offers in Europe with at least 24 GB VRAM, sorted by price, and rent the one I pick with the PyTorch template. Show me the price first."
 - "Deploy nginx:1.27-alpine as a Flux app called mysite with 3 instances for one month."
 - "Stop all my running rentals that have been idle today."
 - "Create a serverless endpoint from the vLLM template with at most 2 workers and a cap of $1 per hour."

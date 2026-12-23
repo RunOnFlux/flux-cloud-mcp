@@ -18,7 +18,7 @@ import type { McpServer, ToolCallback } from '@modelcontextprotocol/sdk/server/m
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Config } from '../config.js';
-import { identityFromWif, signMessage } from '@runonflux/flux-apps-sdk';
+import { generateIdentity, identityFromWif, signMessage } from '@runonflux/flux-apps-sdk';
 import { SimpleAppSchema } from '../schemas.js';
 import { buildSpecification, v9Active, validateSpecification, type TermStart } from '../spec.js';
 import { API_KEYS_PAGE, CloudApiError, CloudClient, seg, type Scope } from './client.js';
@@ -337,10 +337,11 @@ export function registerCloudTools(server: McpServer, options: CloudToolsOptions
       start,
     );
     // Local checks need an owner; an empty one is filled in by the custodial signer.
+    // flux-spec stops at an invalid owner, so the stand-in is a well-formed Flux ID.
     const errors = validateSpecification(
-      { ...built, owner: owner || localZelid || '1' } as typeof built,
+      { ...built, owner: owner || localZelid || generateIdentity().zelid } as typeof built,
       start,
-    ).filter((e) => !/owner/i.test(e));
+    );
     if (errors.length) throw new Error(`The app specification is not valid: ${errors.join('; ')}`);
     return built as unknown as Obj;
   }

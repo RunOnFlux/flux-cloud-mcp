@@ -131,6 +131,54 @@ export function completeV8(spec: V8DocumentInput, start: TermStart): SpecDocumen
   } as SpecDocument;
 }
 
+/**
+ * A published v1-v5 app as a v8 document. Those versions state no term, so an
+ * update that sets one has to be written in a version that does. Every
+ * component keeps its name, image, ports and resources.
+ */
+export function upgradedToV8(published: PublishedSpec, start: TermStart): SpecDocument {
+  const doc = published as unknown as Record<string, unknown>;
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const component = (c: Record<string, unknown>): V8ComponentInput => {
+    const ports = c.ports === undefined ? [c.port] : list(c.ports);
+    const containerPorts =
+      c.containerPorts === undefined ? [c.containerPort] : list(c.containerPorts);
+    const domains = list(c.domains);
+    return {
+      name: String(c.name),
+      description: String(c.description ?? ''),
+      repotag: c.repotag,
+      ports: ports.map(Number),
+      containerPorts: containerPorts.map(Number),
+      domains: ports.map((_, i) => String(domains[i] ?? '')),
+      environmentParameters: list(c.environmentParameters ?? c.enviromentParameters),
+      commands: list(c.commands),
+      containerData: c.containerData,
+      cpu: c.cpu,
+      ram: c.ram,
+      hdd: c.hdd,
+      repoauth: '',
+    };
+  };
+  const compose = Array.isArray(doc.compose)
+    ? (doc.compose as Array<Record<string, unknown>>)
+    : [doc];
+  return completeV8(
+    {
+      name: String(doc.name),
+      description: String(doc.description),
+      owner: String(doc.owner),
+      compose: compose.map(component),
+      instances: doc.instances ?? 3,
+      contacts: list(doc.contacts),
+      geolocation: list(doc.geolocation),
+      nodes: [],
+      staticip: false,
+    },
+    start,
+  );
+}
+
 /** A flux-spec validation entry as one line: where, then what. */
 function describeEntry(entry: { path: Array<string | number>; message: string }): string {
   return entry.path.length ? `${entry.path.join('.')}: ${entry.message}` : entry.message;
@@ -258,6 +306,9 @@ export interface SimpleApp {
  */
 export const PICKED_PORTS = { min: 31000, max: 39999 };
 
+/** Far more ports than the network accepts for one app, and few enough that picking always ends. */
+const MAX_PORTS = 1000;
+
 function hashPort(seed: string, index: number): number {
   let h = 2166136261;
   for (const ch of `${seed}:${index}`) {
@@ -275,6 +326,10 @@ function envList(env: SimpleComponent['env']): string[] {
 
 /** Turn a friendly description of an app into a complete v8 document. */
 export function buildSpecification(input: SimpleApp, start: TermStart): SpecDocument {
+  const portCount = input.components.reduce((n, c) => n + (c.ports?.length ?? 0), 0);
+  if (portCount > MAX_PORTS) {
+    throw new Error(`${portCount} ports asked for; an app can have at most ${MAX_PORTS} here.`);
+  }
   const usedPorts = new Set<number>();
   let portIndex = 0;
   const compose = input.components.map((c, i) => {

@@ -95,8 +95,11 @@ async function fakeNode(
   owned: PublishedSpec[] = [],
   reformat: (spec: AppSpec) => AppSpec = (spec) => spec,
   deploymentAddress = 't3NryfAQLGeFs9jEoeqsxmBN2QLRaRKFLUX',
-  /** The chain height the node reports, and the ArcaneOS transport key it offers and opens with. */
-  network: { height?: number; transport?: TestTransportNode } = {},
+  /**
+   * The chain height the node reports, the ArcaneOS transport key it offers and
+   * opens with, and the owner that registered the app when it changed hands.
+   */
+  network: { height?: number; transport?: TestTransportNode; registeredBy?: string } = {},
 ) {
   const height = network.height ?? HEIGHT;
   const routes: string[] = [];
@@ -229,7 +232,8 @@ async function fakeNode(
       broadcast.push((body as unknown as { rawtx: string }).rawtx);
       return res.end(JSON.stringify({ txid: 'e'.repeat(64) }));
     }
-    if (url === '/apps/appregister') return reply(hashOf(body as unknown as Submitted));
+    if (url === '/apps/appregister' || url === '/apps/appupdate')
+      return reply(hashOf(body as unknown as Submitted));
     if (url === '/daemon/getinfo') return reply({ blocks: height });
     if (url === '/daemon/getzelnodecount') return reply({ total: 1, stable: 1 });
     if (url === '/daemon/getblockchaininfo') return reply({ bestblockhash: 'tip' });
@@ -262,7 +266,7 @@ async function fakeNode(
     }
     // The owner of the app's latest registration, whose node key wraps the view key.
     if (published && url === `/apps/apporiginalowner/${published.name}`)
-      return reply(published.owner);
+      return reply(network.registeredBy ?? published.owner);
     if (published && url === `/apps/appspecifications/${published.name}/true`) {
       const aesKey = unwrap(Buffer.from(String(req.headers['enterprise-key']), 'base64'));
       return reply({
@@ -506,6 +510,121 @@ test("the deploy tool keeps an updated app's end date, and buys the spec's term 
     } finally {
       await node.close();
     }
+  }
+});
+
+test('a quote for a renewal prices the new term, as the deploy that follows buys it', async () => {
+  const term = (app() as { expire: number }).expire;
+  const published = { ...app(), hash: 'a'.repeat(64), height: HEIGHT - 1000 } as PublishedSpec;
+  for (const [renew, expire] of [
+    [false, term - 1000],
+    [true, term],
+  ] as const) {
+    const node = await fakeNode(published);
+    try {
+      const { isError, body } = await callTool(configFor(node.base), 'flux_quote_app', {
+        spec: app(),
+        renew,
+      });
+      assert.equal(isError, false, JSON.stringify(body));
+      assert.equal((node.verified[0] as { expire?: number }).expire, expire, `renew ${renew}`);
+    } finally {
+      await node.close();
+    }
+  }
+});
+
+test("an executed update's next step names the hash it replaces", async () => {
+  const published = { ...app(), hash: 'a'.repeat(64), height: HEIGHT - 1000 } as PublishedSpec;
+  const node = await fakeNode(published);
+  try {
+    const { isError, body } = await callTool(configFor(node.base), 'flux_deploy_app', {
+      spec: app(),
+      renew: true,
+      confirm: true,
+    });
+    assert.equal(isError, false, JSON.stringify(body));
+    assert.match(body.next, new RegExp(`previousHash "${'a'.repeat(64)}"`));
+  } finally {
+    await node.close();
+  }
+});
+
+test('an app whose version states no term is cancelled as v8, and a transfer of it is refused', async () => {
+  const [component] = app().compose as [Record<string, unknown>];
+  const base = { name: 'vault', description: 'An old app', owner: OWNER.zelid, instances: 3 };
+  const fields = {
+    repotag: component.repotag,
+    ports: component.ports,
+    containerPorts: component.containerPorts,
+    domains: [''],
+    commands: [],
+    containerData: '/data',
+    cpu: 0.5,
+    ram: 500,
+    hdd: 5,
+    tiered: false,
+  };
+  const composed = { ...fields, name: 'web', description: 'web', environmentParameters: ['A=1'] };
+  const olds = [
+    { ...base, ...fields, version: 3, enviromentParameters: ['A=1'] },
+    { ...base, version: 4, compose: [composed] },
+    { ...base, version: 5, compose: [composed], contacts: ['ops@example.com'], geolocation: [] },
+  ];
+  for (const old of olds) {
+    const node = await fakeNode({ ...old, hash: 'd'.repeat(64), height: HEIGHT } as never);
+    try {
+      const cancel = await callTool(configFor(node.base), 'flux_cancel_app', { name: 'vault' });
+      assert.equal(cancel.isError, false, `v${old.version}: ${JSON.stringify(cancel.body)}`);
+      const [submitted] = node.verified;
+      assert.equal(submitted!.version, 8);
+      assert.equal(submitted!.compose[0].name, old.version === 3 ? 'vault' : 'web');
+      assert.deepEqual(submitted!.compose[0].environmentParameters, ['A=1']);
+      assert.ok(submitted!.expire < app().expire);
+      const transfer = await callTool(configFor(node.base), 'flux_transfer_app', {
+        name: 'vault',
+        newOwner: generateIdentity().zelid,
+      });
+      assert.equal(transfer.isError, true);
+      assert.match(transfer.body.error, /Update it to v8/);
+    } finally {
+      await node.close();
+    }
+  }
+});
+
+test('a private app that changed owner is read with the key of the owner that registered it, and sealed for the current one', async () => {
+  const cleartext = app();
+  const registeredBy = generateIdentity().zelid;
+  const node = await fakeNode(
+    {
+      ...cleartext,
+      compose: [],
+      contacts: [],
+      enterprise: 'c2VhbGVk',
+      hash: 'b'.repeat(64),
+      height: HEIGHT,
+    } as PublishedSpec,
+    { compose: cleartext.compose, contacts: cleartext.contacts },
+    [],
+    undefined,
+    undefined,
+    { registeredBy },
+  );
+  try {
+    const { isError, body } = await callTool(configFor(node.base), 'flux_cancel_app', {
+      name: 'vault',
+    });
+    assert.equal(isError, false, JSON.stringify(body));
+    const asked = node.sent
+      .map((s) => JSON.parse(s))
+      .filter((b) => b.owner && b.name && !b.version);
+    assert.deepEqual(
+      asked.map((b) => b.owner),
+      [registeredBy, OWNER.zelid],
+    );
+  } finally {
+    await node.close();
   }
 });
 

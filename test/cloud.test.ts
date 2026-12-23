@@ -535,3 +535,23 @@ test('cloud tools are annotated, and the read-only toolset has no write tools', 
   assert.ok(readTools.length > 10);
   for (const t of readTools) assert.equal(t.annotations?.readOnlyHint, true, t.name);
 });
+
+test('without a Flux ID, an invalid app description is still refused before it is sent', async () => {
+  const { impl, calls } = mockFetch({ 'GET /daemon/getinfo': { data: { blocks: HEIGHT } } });
+  const client = await connect(config({ FLUX_CLOUD_API_KEY: KEY }), {
+    toolsets: ['cloud'],
+    fetchImpl: impl,
+  });
+  const r = await call(client, 'cloud_quote_app', {
+    app: {
+      name: 'probe',
+      components: [
+        { image: 'nginx:1', cpu: 1, ram: 1000, hdd: 5, ports: [{ containerPort: 80, port: 22 }] },
+      ],
+    },
+  });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /port 22 is reserved/);
+  assert.ok(calls.every((c) => c.url.includes('/daemon/getinfo')));
+  await client.close();
+});

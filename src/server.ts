@@ -6,7 +6,7 @@
  */
 
 import { resolveCname } from 'node:dns/promises';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
@@ -54,7 +54,7 @@ import {
 import { ownerSigner, signersFromConfig, type Config, type Toolset } from './config.js';
 import { registerCloudTools } from './cloud/tools.js';
 import { SimpleAppSchema } from './schemas.js';
-import { nodeBytes, nodeOperation, nodeText, nodeUpload } from './nodeio.js';
+import { nodeBytes, nodeExec, nodeOperation, nodeSave, nodeText, nodeUpload } from './nodeio.js';
 import { GOTCHAS, OVERVIEW, PRICING, SPEC_FORMAT_V8, specFormatV9 } from './docs.js';
 import {
   buildSpecification,
@@ -65,6 +65,7 @@ import {
   durabilityWarnings,
   registeredSpec,
   submittedSpec,
+  upgradedToV8,
   v9Active,
   validateSpecification,
   versionClass,
@@ -73,7 +74,7 @@ import {
 } from './spec.js';
 
 export const SERVER_NAME = 'flux-cloud';
-export const SERVER_VERSION = '0.3.0';
+export const SERVER_VERSION = '0.4.0';
 
 // ---------------------------------------------------------------------------
 // Schemas shared by several tools
@@ -191,7 +192,7 @@ function ownerOf(config: Config, explicit?: string | undefined): string {
 function checkOwner(config: Config, explicit?: string | undefined): CheckOwner {
   const fluxId = ownerOf(config, explicit);
   return config.ownerWif && identityFromWif(config.ownerWif).zelid === fluxId
-    ? ownerSigner(config.ownerWif)
+    ? ownerSigner(config)
     : fluxId;
 }
 
@@ -209,7 +210,7 @@ function documentOf(
 function requireOwner(config: Config) {
   if (!config.ownerWif)
     throw new Error('FLUX_ID_PRIVATE_KEY is not configured; this action needs the app owner key.');
-  return ownerSigner(config.ownerWif);
+  return ownerSigner(config);
 }
 
 /**
@@ -307,20 +308,41 @@ function completedTask(output: string): string {
   return lines.join('\n');
 }
 
-/** The `status` of each `{"status": ...}` object in a FluxOS progress stream. */
-function statusLines(output: string): string[] {
-  return output
+/**
+ * The steps of a component redeploy: the `status` of each `{"status": ...}`
+ * object in the stream. FluxOS answers a redeploy it skips or cuts short with a
+ * warning envelope last, and that is thrown as the refusal it is.
+ */
+function redeploySteps(output: string): string[] {
+  let refusal: string | undefined;
+  const steps = output
     .replace(/}\s*{/g, '}\n{')
     .split('\n')
     .map((chunk) => {
       try {
-        const parsed = JSON.parse(chunk) as { status?: unknown };
+        const parsed = JSON.parse(chunk) as { status?: unknown; data?: { message?: unknown } };
+        refusal = undefined;
+        if (parsed.status === 'warning') {
+          refusal = String(parsed.data?.message ?? 'the node gave no reason');
+          return `warning: ${refusal}`;
+        }
         return typeof parsed.status === 'string' ? parsed.status : chunk;
       } catch {
         return chunk.trim();
       }
     })
     .filter(Boolean);
+  if (refusal !== undefined) throw new Error(`The redeploy did not complete: ${refusal}`);
+  return steps;
+}
+
+/** Strict base64: `Buffer.from` skips what it cannot read and would write garbage. */
+function base64Bytes(content: string): Uint8Array {
+  const text = content.replace(/\s+/g, '');
+  const bytes = Buffer.from(text, 'base64');
+  if (bytes.toString('base64').replace(/=+$/, '') !== text.replace(/=+$/, ''))
+    throw new Error('content is not valid base64; nothing was written.');
+  return bytes;
 }
 
 /** `bytes` as text when they are UTF-8 with no NUL, else null. */
@@ -584,6 +606,8 @@ const KeysShape = {
 type KeyArgs = { fluxIdPrivateKey?: string | undefined; paymentPrivateKey?: string | undefined };
 
 function withKeys(base: Config, args: KeyArgs): Config {
+  // The same Config object keeps the same signer and session (config.ts).
+  if (!args.fluxIdPrivateKey?.trim() && !args.paymentPrivateKey?.trim()) return base;
   return {
     ...base,
     ownerWif: args.fluxIdPrivateKey?.trim() || base.ownerWif,
@@ -597,6 +621,13 @@ function withKeys(base: Config, args: KeyArgs): Config {
  */
 const READS_NETWORK: ToolAnnotations = { readOnlyHint: true, openWorldHint: true };
 const LOCAL_ONLY: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
+/** Reads an app, and can save what it read as a new file on the user's machine. */
+const READS_AND_SAVES: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+};
 const CHANGES_APPS: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: true,
@@ -758,7 +789,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         `Private app owned by ${doc.owner}; the configured key is ${owner.zelid}, which cannot decrypt it.`,
       );
     }
-    const spec = await openPublishedSpec(config, ownerSigner(config.ownerWif), doc);
+    const spec = await openPublishedSpec(config, ownerSigner(config), doc);
     privateCache.set(doc.name, { hash: doc.hash, spec });
     return spec;
   }
@@ -792,6 +823,10 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     }
   }
 
+  /** A component as FluxOS's volume routes name it: a v1-v3 app's only one is the literal `null`. */
+  const volumeName = (doc: PublishedSpec, component: string): string =>
+    Number(doc.version) <= 3 ? 'null' : component;
+
   /**
    * The container FluxOS runs a component in, as the component names it. Pick a
    * running node when none is given, and the only component when the app has one.
@@ -801,7 +836,13 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     name: string,
     component: string | undefined,
     nodeIp: string | undefined,
-  ): Promise<{ target: string; container: string; component: string; components: string[] }> {
+  ): Promise<{
+    target: string;
+    container: string;
+    component: string;
+    components: string[];
+    volume: string;
+  }> {
     const lb = api(baseConfig);
     const [doc, locations] = await Promise.all([publishedSpec(lb, name), appLocations(lb, name)]);
     if (!doc) throw new Error(`${name} is not registered on the network.`);
@@ -830,7 +871,13 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     }
     const found = discovered.components.find((c) => c.name === chosen);
     const container = found ? found.containerIdentifier(name) : `${chosen}_${name}`;
-    return { target, container, component: chosen, components: names };
+    return {
+      target,
+      container,
+      component: chosen,
+      components: names,
+      volume: volumeName(doc, chosen),
+    };
   }
 
   // ----- identity ---------------------------------------------------------
@@ -1127,10 +1174,18 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       annotations: READS_NETWORK,
       description:
         'Returns the Flux Cloud price for registering the given specification, or for updating it if an app of that name ' +
-        'already exists (the unused part of the current term is credited). Price is in USD with the FLUX amount at market rate.',
-      inputSchema: { spec: SpecSchema, private: PrivateSchema },
+        "already exists. An update is priced as keeping the app's current end date; with renew=true as buying the spec's " +
+        'term from now. Pass the same renew to flux_deploy_app. Price is in USD with the FLUX amount at market rate.',
+      inputSchema: {
+        spec: SpecSchema,
+        private: PrivateSchema,
+        renew: z
+          .boolean()
+          .default(false)
+          .describe("For an update: true prices buying the spec's term from now."),
+      },
     },
-    async ({ spec, private: isPrivate }, config) => {
+    async ({ spec, private: isPrivate, renew }, config) => {
       try {
         const start = await termStart(config);
         const owner = ownerOf(config, spec.owner);
@@ -1139,6 +1194,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         if (errors.length) return ok({ valid: false, errors });
         const checked = await check(config, checkOwner(config, owner), document, {
           private: isPrivate,
+          extend: renew,
         });
         return ok({
           action: checked.action,
@@ -1242,6 +1298,9 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const result = await execute(config, signersFromConfig(config), prepared, (m) =>
           log.push(m),
         );
+        const replaces = prepared.previous
+          ? ` and previousHash "${String(prepared.previous.hash)}"`
+          : '';
         return ok({
           ...summary,
           executed: true,
@@ -1254,8 +1313,8 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           ),
           next:
             result.txid === null
-              ? `A free update: the network pays it. Call flux_wait_for_app with name "${result.name}". Acceptance usually takes 2-10 minutes.`
-              : `Call flux_wait_for_app with name "${result.name}" and txid "${result.txid}". Acceptance usually takes 2-10 minutes.`,
+              ? `A free update: the network pays it. Call flux_wait_for_app with name "${result.name}"${replaces}. Acceptance usually takes 2-10 minutes.`
+              : `Call flux_wait_for_app with name "${result.name}", txid "${result.txid}"${replaces}. Acceptance usually takes 2-10 minutes.`,
           log,
         });
       } catch (error) {
@@ -1590,7 +1649,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             `/apps/redeploycomponent/${encodeURIComponent(name)}/${encodeURIComponent(component)}/${hard}`,
             { session, timeoutMs: 600000 },
           );
-          return ok({ node: target, action, component, scope, progress: statusLines(output) });
+          return ok({ node: target, action, component, scope, progress: redeploySteps(output) });
         }
         const path =
           action === 'redeploy'
@@ -1656,18 +1715,12 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const session = await currentSession(requireOwner(config));
         const { target, container } = await resolveContainer(config, name, component, nodeIp);
         const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
-        const output = await nodeText(node, 'POST', '/apps/appexec', {
+        const { output, truncated } = await nodeExec(node, {
           session,
           body: { appname: container, cmd: command, env },
           timeoutMs: 300000,
         });
-        const limit = 65536;
-        return ok({
-          node: target,
-          container,
-          output: output.length > limit ? output.slice(-limit) : output,
-          ...(output.length > limit ? { truncated: `only the last ${limit} characters` } : {}),
-        });
+        return ok({ node: target, container, output, ...(truncated ? { truncated } : {}) });
       } catch (error) {
         return fail(error);
       }
@@ -1825,12 +1878,13 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
     'flux_read_app_files',
     {
       title: "List or read files in an app's volume",
-      annotations: READS_NETWORK,
+      annotations: hosted ? READS_NETWORK : READS_AND_SAVES,
       description:
         "list: the entries of a folder in one component's data volume on one instance ('' is the volume root; " +
         'its appdata folder is what the container sees at its data path, e.g. appdata/x is /data/x). ' +
         "read: a file's content, as text when it is text and base64 otherwise, up to 1 MB; larger files need " +
-        'localPath, where it is saved on this machine (not in hosted mode). Requires the owner key.',
+        'localPath, a new file on this machine to save it to (not in hosted mode; an existing file is never replaced). ' +
+        'Requires the owner key.',
       inputSchema: {
         ...instanceInput,
         action: z.enum(['list', 'read']),
@@ -1838,21 +1892,23 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           .string()
           .default('')
           .describe('Folder (list) or file (read), relative to the volume root.'),
-        localPath: z.string().optional().describe('read: save the file here on this machine.'),
+        localPath: z
+          .string()
+          .optional()
+          .describe('read: save the file here on this machine; must not exist yet.'),
       },
     },
     async ({ name, component, nodeIp, action, path, localPath }, config) => {
       try {
         const saveTo = localPath === undefined ? undefined : localFile(localPath);
         const session = await currentSession(requireOwner(config));
-        const { target, component: chosen } = await resolveContainer(
-          config,
-          name,
-          component,
-          nodeIp,
-        );
+        const {
+          target,
+          component: chosen,
+          volume,
+        } = await resolveContainer(config, name, component, nodeIp);
         const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
-        const base = `${encodeURIComponent(name)}/${encodeURIComponent(chosen)}`;
+        const base = `${encodeURIComponent(name)}/${encodeURIComponent(volume)}`;
         if (action === 'list') {
           const entries = await node.get<unknown>(
             `/apps/getfolderinfo/${base}/${volumePath(path)}`,
@@ -1864,22 +1920,17 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           return ok({ node: target, component: chosen, path, entries });
         }
         if (!path) throw new Error('read needs the path of a file.');
-        const bytes = await nodeBytes(node, `/apps/downloadfile/${base}/${volumePath(path)}`, {
-          session,
-          timeoutMs: 600000,
-        });
+        const route = `/apps/downloadfile/${base}/${volumePath(path)}`;
+        const request = { session, timeoutMs: 600000 };
         if (saveTo) {
-          await writeFile(saveTo, bytes);
-          return ok({
-            node: target,
-            component: chosen,
-            path,
-            bytes: bytes.length,
-            savedTo: saveTo,
-          });
+          const bytes = await nodeSave(node, route, saveTo, request);
+          return ok({ node: target, component: chosen, path, bytes, savedTo: saveTo });
         }
-        if (bytes.length > 1024 * 1024) {
-          throw new Error(`${path} is ${bytes.length} bytes; pass localPath to save it instead.`);
+        const bytes = await nodeBytes(node, route, { ...request, maxBytes: 1024 * 1024 });
+        if (!bytes) {
+          throw new Error(
+            `${path} is over 1 MB${hosted ? ', the most this tool returns.' : '; pass localPath to save it instead.'}`,
+          );
         }
         const text = textOf(bytes);
         return ok({
@@ -1927,14 +1978,13 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       try {
         const source = args.localPath === undefined ? undefined : localFile(args.localPath);
         const session = await currentSession(requireOwner(config));
-        const { target, component: chosen } = await resolveContainer(
-          config,
-          name,
-          component,
-          nodeIp,
-        );
+        const {
+          target,
+          component: chosen,
+          volume,
+        } = await resolveContainer(config, name, component, nodeIp);
         const node = new FluxClient(instanceEndpoint(target), config.requestTimeoutMs);
-        const base = `${encodeURIComponent(name)}/${encodeURIComponent(chosen)}`;
+        const base = `${encodeURIComponent(name)}/${encodeURIComponent(volume)}`;
         const done = (extra: Record<string, unknown> = {}) =>
           ok({ node: target, component: chosen, action, path, ...extra });
         switch (action) {
@@ -1942,7 +1992,10 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
             let bytes: Uint8Array;
             if (source) bytes = await readFile(source);
             else if (args.content !== undefined)
-              bytes = Buffer.from(args.content, args.encoding === 'base64' ? 'base64' : 'utf8');
+              bytes =
+                args.encoding === 'base64'
+                  ? base64Bytes(args.content)
+                  : Buffer.from(args.content, 'utf8');
             else throw new Error('write needs content or localPath.');
             const clean = path.replace(/^\/+/, '');
             const slash = clean.lastIndexOf('/');
@@ -1980,7 +2033,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
               json: true,
               body: {
                 appname: name,
-                component: chosen,
+                component: volume,
                 source: path.replace(/^\/+/, ''),
                 destination: args.destination.replace(/^\/+/, ''),
                 overwrite: args.overwrite,
@@ -2018,8 +2071,9 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
       annotations: CHANGES_APPS,
       description:
         "create: archives each named component's volume on one instance into backup_<component>.tar.gz on that " +
-        'node (the component is paused while it is archived). list: the backups on that node. download: saves a ' +
-        "component's backup to localPath on this machine (not in hosted mode). remove: deletes a component's " +
+        'node. FluxOS stops every component of the app on that instance until the archives are done, so tell the user. ' +
+        'list: the backups on that node. download: saves a ' +
+        "component's backup to localPath, a new file on this machine (not in hosted mode). remove: deletes a component's " +
         'backup from the node. Restore with flux_restore_app. Requires the owner key.',
       inputSchema: {
         name: z.string(),
@@ -2032,7 +2086,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         localPath: z
           .string()
           .optional()
-          .describe('download: where to save the archive (one component).'),
+          .describe('download: where to save the archive (one component); must not exist yet.'),
       },
     },
     async ({ name, nodeIp, action, components, localPath }, config) => {
@@ -2040,10 +2094,10 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const saveTo = localPath === undefined ? undefined : localFile(localPath);
         const session = await currentSession(requireOwner(config));
         const { target, node } = await instanceOf(config, name, nodeIp);
+        const doc = await publishedSpec(api(config), name);
+        if (!doc) throw new Error(`${name} is not registered on the network.`);
         let names = components ?? [];
         if (!names.length) {
-          const doc = await publishedSpec(api(config), name);
-          if (!doc) throw new Error(`${name} is not registered on the network.`);
           const discovered = await componentsFor(config, doc, registeredSpec(doc, config.chain));
           names = discovered.components.map((c) => c.name);
         }
@@ -2053,17 +2107,21 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           const output = await nodeText(node, 'POST', '/apps/appendbackuptask', {
             session,
             json: true,
-            body: { appname: name, backup: names.map((c) => ({ component: c, backup: true })) },
+            body: {
+              appname: name,
+              backup: names.map((c) => ({ component: volumeName(doc, c), backup: true })),
+            },
             timeoutMs: 3600000,
           });
           return ok({ node: target, components: names, progress: completedTask(output) });
         }
         const files = await Promise.all(
           names.map(async (component) => {
-            const mount = await volumeMount(node, session, name, component);
+            const volume = volumeName(doc, component);
+            const mount = await volumeMount(node, session, name, volume);
             return {
               component,
-              file: `${mount}/backup/local/backup_${component.toLowerCase()}.tar.gz`,
+              file: `${mount}/backup/local/backup_${volume.toLowerCase()}.tar.gz`,
             };
           }),
         );
@@ -2086,13 +2144,13 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           if (files.length !== 1) throw new Error('download takes one component.');
           if (!saveTo) throw new Error('download needs localPath.');
           const [{ component, file }] = files as [{ component: string; file: string }];
-          const bytes = await nodeBytes(
+          const bytes = await nodeSave(
             node,
             `/backup/downloadlocalfile/${encodeURIComponent(file)}/${encodeURIComponent(name)}`,
+            saveTo,
             { session, timeoutMs: 3600000 },
           );
-          await writeFile(saveTo, bytes);
-          return ok({ node: target, component, bytes: bytes.length, savedTo: saveTo });
+          return ok({ node: target, component, bytes, savedTo: saveTo });
         }
         await Promise.all(
           files.map(({ file }) =>
@@ -2118,7 +2176,8 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         "Replaces each named component's volume on one instance with a backup archive (.tar.gz of the volume). " +
         'from=local: the backup flux_backup_app made on that node. from=remote: an archive at a URL per component. ' +
         'from=upload: an archive from localPath on this machine (not in hosted mode; one component). A replicated ' +
-        'volume (r:/g:) carries the restored data to the other instances. Requires the owner key.',
+        'volume (r:/g:) carries the restored data to the other instances. FluxOS stops every component of the app on that ' +
+        'instance until the restore is done. Requires the owner key.',
       inputSchema: {
         name: z.string(),
         nodeIp: instanceInput.nodeIp,
@@ -2134,12 +2193,14 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const source = localPath === undefined ? undefined : localFile(localPath);
         const session = await currentSession(requireOwner(config));
         const { target, node } = await instanceOf(config, name, nodeIp);
+        const doc = await publishedSpec(api(config), name);
+        if (!doc) throw new Error(`${name} is not registered on the network.`);
         if (from === 'remote' && components.some((c) => !c.url))
           throw new Error('from=remote needs a url for every component.');
         if (from === 'upload') {
           if (components.length !== 1) throw new Error('from=upload takes one component.');
           if (!source) throw new Error('from=upload needs localPath.');
-          const [{ component }] = components as [{ component: string }];
+          const component = volumeName(doc, components[0]!.component);
           const filename = `backup_${component.toLowerCase()}.tar.gz`;
           await nodeUpload(
             node,
@@ -2155,7 +2216,11 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           body: {
             appname: name,
             type: from,
-            restore: components.map((c) => ({ component: c.component, restore: true, url: c.url })),
+            restore: components.map((c) => ({
+              component: volumeName(doc, c.component),
+              restore: true,
+              url: c.url,
+            })),
           },
           timeoutMs: 3600000,
         });
@@ -2180,7 +2245,7 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         'Updates the app so that newOwner owns it, keeping its specification and end date. The configured owner key ' +
         'signs; once the network accepts the update only newOwner can update or cancel the app, and each node lets ' +
         'newOwner control its instance once it has applied the update, within minutes. A private app is resealed ' +
-        'for the new owner. With confirm=true this signs and pays the update (usually free); without it, returns ' +
+        'for the new owner. A v1-v5 app must first be updated to v8 with flux_deploy_app. With confirm=true this signs and pays the update (usually free); without it, returns ' +
         'the plan.',
       inputSchema: {
         name: z.string(),
@@ -2197,6 +2262,15 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
           throw new Error(`${name} is owned by ${existing.owner}, not by ${owner}.`);
         const registered = registeredSpec(existing, config.chain);
         const stored = registered.spec;
+        if (Number(existing.version) <= 5) {
+          throw new Error(
+            `${name} has a v${String(existing.version)} spec, which states no term, so a transfer cannot keep its end date. ` +
+              'Update it to v8 with flux_deploy_app first' +
+              (Number(existing.version) <= 3
+                ? '; nodes reinstall a v1-v3 app for that, so back up its data before.'
+                : '.'),
+          );
+        }
         const current =
           stored instanceof SealedSpecBase ? await privateSpec(config, existing) : stored;
         const log: string[] = [];
@@ -2253,7 +2327,15 @@ export function createServer(baseConfig: Config, options: ServerOptions = {}): M
         const registered = registeredSpec(existing, config.chain);
         const stored = registered.spec;
         const current =
-          stored instanceof SealedSpecBase ? await privateSpec(config, existing) : stored;
+          stored instanceof SealedSpecBase
+            ? await privateSpec(config, existing)
+            : Number(existing.version) <= 5
+              ? // These versions state no term to shorten; v8 does.
+                submittedSpec(upgradedToV8(existing, { chain: config.chain, height: tip.height }), {
+                  chain: config.chain,
+                  height: tip.height,
+                })
+              : stored;
         const cancelled = current.cancellation();
         const cancellation = cancelled.toCanonical();
         const log: string[] = [];

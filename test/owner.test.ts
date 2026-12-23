@@ -39,6 +39,28 @@ const published = {
   height: HEIGHT,
 };
 
+/** A v3 app: one container, no compose, no term. */
+const legacy = {
+  version: 3,
+  name: 'legacy',
+  description: 'An old app',
+  owner: OWNER.zelid,
+  repotag: 'nginx:1.27-alpine',
+  ports: [31821],
+  domains: [''],
+  enviromentParameters: [],
+  commands: [],
+  containerPorts: [80],
+  containerData: '/data',
+  cpu: 0.5,
+  ram: 500,
+  hdd: 5,
+  tiered: false,
+  instances: 3,
+  hash: 'c'.repeat(64),
+  height: HEIGHT,
+};
+
 interface Seen {
   method: string;
   url: string;
@@ -91,6 +113,13 @@ async function ownerNode() {
     if (pathname === '/apps/appexec') {
       const { appname, cmd } = json() as { appname: string; cmd: string[] };
       res.setHeader('Content-Type', 'application/json');
+      if (cmd[0] === 'cat')
+        return res.end('{"status":"error","data":{"message":"db"}}\nnext line\n');
+      if (cmd[0] === 'half')
+        return res.end(
+          `some output\n${JSON.stringify({ status: 'error', data: { message: 'exec failed' } })}`,
+        );
+      if (cmd[0] === 'long') return res.end(`${'x'.repeat(200000)}END`);
       if (cmd[0] === 'false')
         return res.end(JSON.stringify({ status: 'error', data: { message: 'exec failed' } }));
       return res.end(`ran ${cmd.join(' ')} in ${appname}\n`);
@@ -147,11 +176,35 @@ async function ownerNode() {
       ]);
     if (pathname === '/apps/getfolderinfo/vault/web/conf')
       return reply([{ name: 'a.conf', size: 3, isDirectory: false, isFile: true }]);
+    if (pathname === '/apps/downloadfile/vault/web/config.json') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="config.json"');
+      return res.end('{"status":"error","data":"my own setting"}');
+    }
+    // FluxOS writes this refusal with HTTP 200 and no content type.
+    if (pathname === '/apps/downloadfile/vault/web/gone')
+      return res.end(
+        JSON.stringify({ status: 'error', data: { message: 'File is not accessible' } }),
+      );
+    if (pathname === '/apps/downloadfile/vault/web/big') {
+      res.setHeader('Content-Disposition', 'attachment; filename="big"');
+      return res.end(Buffer.alloc(1024 * 1024 + 1));
+    }
+    if (pathname === '/apps/appspecifications/legacy') return reply(legacy);
+    if (pathname === '/apps/location/legacy')
+      return reply([{ ip: `127.0.0.1:${port}`, name: 'legacy' }]);
+    if (pathname === '/apps/getfolderinfo/legacy/null/') return reply([{ name: 'appdata' }]);
+    if (pathname === '/apps/redeploycomponent/vault/web/true')
+      return res.end(
+        '{"status":"Checking web"}{"status":"warning","data":{"message":"Restore is running"}}',
+      );
     if (pathname === '/apps/downloadfile/vault/web/conf%2Fa.conf') {
+      res.setHeader('Content-Disposition', 'attachment; filename="a.conf"');
       res.setHeader('Content-Type', 'application/octet-stream');
       return res.end('key=value\n');
     }
     if (pathname === '/apps/downloadfile/vault/web/blob.bin') {
+      res.setHeader('Content-Disposition', 'attachment; filename="blob.bin"');
       res.setHeader('Content-Type', 'application/octet-stream');
       return res.end(Buffer.from([0, 1, 2, 255]));
     }
@@ -192,6 +245,7 @@ async function ownerNode() {
       return reply([{ name: 'backup_web.tar.gz', size: 1024 }]);
     if (pathname.startsWith('/backup/downloadlocalfile/')) {
       res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', 'attachment; filename="backup_web.tar.gz"');
       return res.end(Buffer.from('tarball'));
     }
     if (pathname.startsWith('/backup/removebackupfile/')) return reply('removed');
@@ -317,6 +371,109 @@ test("exec runs the command in the component's container and returns its output;
     });
     assert.equal(failed.isError, true);
     assert.match(failed.body.error, /exec failed/);
+  } finally {
+    await node.close();
+  }
+});
+
+test("exec: an error envelope a command prints is its output; FluxOS's own, last, is an error that keeps the output", async () => {
+  const node = await ownerNode();
+  try {
+    const run = (program: string) =>
+      call(configFor(node.base), 'flux_exec_in_app', { name: 'vault', command: [program] });
+    const printed = await run('cat');
+    assert.equal(printed.isError, false, JSON.stringify(printed.body));
+    assert.match(printed.body.output, /next line/);
+    const half = await run('half');
+    assert.equal(half.isError, true);
+    assert.match(half.body.error, /exec failed[^]*some output/);
+    const long = await run('long');
+    assert.equal(long.body.output.length, 65536);
+    assert.match(long.body.output, /END$/);
+    assert.match(long.body.truncated, /only the last/);
+  } finally {
+    await node.close();
+  }
+});
+
+test('control: a component redeploy the node skips is an error with its reason', async () => {
+  const node = await ownerNode();
+  try {
+    const { isError, body } = await call(configFor(node.base), 'flux_control_app', {
+      name: 'vault',
+      action: 'redeploy',
+      component: 'web',
+      scope: 'node',
+      hard: true,
+    });
+    assert.equal(isError, true);
+    assert.match(body.error, /Restore is running/);
+  } finally {
+    await node.close();
+  }
+});
+
+test('files: a .json file is a file, a refusal is not, and a large or existing one is refused', async () => {
+  const node = await ownerNode();
+  const dir = await mkdtemp(path.join(tmpdir(), 'owner-json-'));
+  try {
+    const read = (file: string, localPath?: string) =>
+      call(configFor(node.base), 'flux_read_app_files', {
+        name: 'vault',
+        action: 'read',
+        path: file,
+        ...(localPath ? { localPath } : {}),
+      });
+    const json = await read('config.json');
+    assert.equal(json.isError, false, JSON.stringify(json.body));
+    assert.equal(json.body.text, '{"status":"error","data":"my own setting"}');
+    const target = path.join(dir, 'out');
+    for (const refused of [await read('gone'), await read('gone', target)]) {
+      assert.equal(refused.isError, true);
+      assert.match(refused.body.error, /File is not accessible/);
+    }
+    await assert.rejects(readFile(target), /ENOENT/);
+    const big = await read('big');
+    assert.equal(big.isError, true);
+    assert.match(big.body.error, /over 1 MB/);
+    await writeFile(target, 'mine');
+    const existing = await read('config.json', target);
+    assert.equal(existing.isError, true);
+    assert.match(existing.body.error, /already exists/);
+    assert.equal(await readFile(target, 'utf8'), 'mine');
+  } finally {
+    await node.close();
+  }
+});
+
+test("files: a v1-v3 app's volume is addressed as the component null", async () => {
+  const node = await ownerNode();
+  try {
+    const { isError, body } = await call(configFor(node.base), 'flux_read_app_files', {
+      name: 'legacy',
+      action: 'list',
+    });
+    assert.equal(isError, false, JSON.stringify(body));
+    assert.equal(body.component, 'legacy');
+    assert.equal(body.entries[0].name, 'appdata');
+  } finally {
+    await node.close();
+  }
+});
+
+test('files: content that is not base64 is refused before it is written', async () => {
+  const node = await ownerNode();
+  try {
+    const { isError, body } = await call(configFor(node.base), 'flux_change_app_files', {
+      name: 'vault',
+      action: 'write',
+      path: 'x',
+      encoding: 'base64',
+      content: 'data:text/plain;base64,aGVsbG8=',
+    });
+    assert.equal(isError, true);
+    assert.match(body.error, /not valid base64/);
+    assert.equal(node.last('/ioutils/fileupload/'), undefined);
   } finally {
     await node.close();
   }

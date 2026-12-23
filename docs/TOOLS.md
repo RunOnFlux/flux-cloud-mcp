@@ -1,6 +1,6 @@
 # Tool reference
 
-Generated from the tool definitions of flux-cloud-mcp 0.3.0 by `yarn docs:tools`. Do not edit by hand.
+Generated from the tool definitions of flux-cloud-mcp 0.4.0 by `yarn docs:tools`. Do not edit by hand.
 
 Two groups of tools:
 
@@ -789,7 +789,7 @@ _read only_
 
 ### `flux_quote_app`
 
-**Quote the price of an app in USD and FLUX.** Returns the Flux Cloud price for registering the given specification, or for updating it if an app of that name already exists (the unused part of the current term is credited). Price is in USD with the FLUX amount at market rate.
+**Quote the price of an app in USD and FLUX.** Returns the Flux Cloud price for registering the given specification, or for updating it if an app of that name already exists. An update is priced as keeping the app's current end date; with renew=true as buying the spec's term from now. Pass the same renew to flux_deploy_app. Price is in USD with the FLUX amount at market rate.
 
 _read only_
 
@@ -797,6 +797,7 @@ _read only_
 | --------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `spec`    | object \\ | object   | yes                                                                                                                                                       | A v8 document, or a v9 one once the network accepts v9 (flux_get_network_info says which). |
 | `private` | boolean   | no       | A private v9 app, sealed for the network: required for imageAuth, secretEnvironment or telemetry. A private v8 app takes `enterprise` on flux_deploy_app. |
+| `renew`   | boolean   | no       | For an update: true prices buying the spec's term from now.                                                                                               |
 
 ### `flux_deploy_app`
 
@@ -946,9 +947,9 @@ _read only_
 
 ### `flux_read_app_files`
 
-**List or read files in an app's volume.** list: the entries of a folder in one component's data volume on one instance ('' is the volume root; its appdata folder is what the container sees at its data path, e.g. appdata/x is /data/x). read: a file's content, as text when it is text and base64 otherwise, up to 1 MB; larger files need localPath, where it is saved on this machine (not in hosted mode). Requires the owner key.
+**List or read files in an app's volume.** list: the entries of a folder in one component's data volume on one instance ('' is the volume root; its appdata folder is what the container sees at its data path, e.g. appdata/x is /data/x). read: a file's content, as text when it is text and base64 otherwise, up to 1 MB; larger files need localPath, a new file on this machine to save it to (not in hosted mode; an existing file is never replaced). Requires the owner key.
 
-_read only_
+_changes apps or spends FLUX_
 
 | Argument    | Type      | Required | Description                                                                 |
 | ----------- | --------- | -------- | --------------------------------------------------------------------------- |
@@ -957,7 +958,7 @@ _read only_
 | `nodeIp`    | string    | no       | ip[:port] of one of the app's running instances; defaults to the first one. |
 | `action`    | "list" \\ | "read"   | yes                                                                         |     |
 | `path`      | string    | no       | Folder (list) or file (read), relative to the volume root.                  |
-| `localPath` | string    | no       | read: save the file here on this machine.                                   |
+| `localPath` | string    | no       | read: save the file here on this machine; must not exist yet.               |
 
 ### `flux_change_app_files`
 
@@ -981,7 +982,7 @@ _changes apps or spends FLUX_
 
 ### `flux_backup_app`
 
-**Back up an app's data on a node, and list, download or delete those backups.** create: archives each named component's volume on one instance into backup_<component>.tar.gz on that node (the component is paused while it is archived). list: the backups on that node. download: saves a component's backup to localPath on this machine (not in hosted mode). remove: deletes a component's backup from the node. Restore with flux_restore_app. Requires the owner key.
+**Back up an app's data on a node, and list, download or delete those backups.** create: archives each named component's volume on one instance into backup_<component>.tar.gz on that node. FluxOS stops every component of the app on that instance until the archives are done, so tell the user. list: the backups on that node. download: saves a component's backup to localPath, a new file on this machine (not in hosted mode). remove: deletes a component's backup from the node. Restore with flux_restore_app. Requires the owner key.
 
 _changes apps or spends FLUX_
 
@@ -991,11 +992,11 @@ _changes apps or spends FLUX_
 | `nodeIp`     | string      | no        | ip[:port] of one of the app's running instances; defaults to the first one. |
 | `action`     | "create" \\ | "list" \\ | "download" \\                                                               | "remove" | yes |     |
 | `components` | string[]    | no        | Components to act on; defaults to every component of the app.               |
-| `localPath`  | string      | no        | download: where to save the archive (one component).                        |
+| `localPath`  | string      | no        | download: where to save the archive (one component); must not exist yet.    |
 
 ### `flux_restore_app`
 
-**Restore an app's data from a backup.** Replaces each named component's volume on one instance with a backup archive (.tar.gz of the volume). from=local: the backup flux_backup_app made on that node. from=remote: an archive at a URL per component. from=upload: an archive from localPath on this machine (not in hosted mode; one component). A replicated volume (r:/g:) carries the restored data to the other instances. Requires the owner key.
+**Restore an app's data from a backup.** Replaces each named component's volume on one instance with a backup archive (.tar.gz of the volume). from=local: the backup flux_backup_app made on that node. from=remote: an archive at a URL per component. from=upload: an archive from localPath on this machine (not in hosted mode; one component). A replicated volume (r:/g:) carries the restored data to the other instances. FluxOS stops every component of the app on that instance until the restore is done. Requires the owner key.
 
 _changes apps or spends FLUX_
 
@@ -1009,7 +1010,7 @@ _changes apps or spends FLUX_
 
 ### `flux_transfer_app`
 
-**Hand an app to another Flux ID.** Updates the app so that newOwner owns it, keeping its specification and end date. The configured owner key signs; once the network accepts the update only newOwner can update or cancel the app, and each node lets newOwner control its instance once it has applied the update, within minutes. A private app is resealed for the new owner. With confirm=true this signs and pays the update (usually free); without it, returns the plan.
+**Hand an app to another Flux ID.** Updates the app so that newOwner owns it, keeping its specification and end date. The configured owner key signs; once the network accepts the update only newOwner can update or cancel the app, and each node lets newOwner control its instance once it has applied the update, within minutes. A private app is resealed for the new owner. A v1-v5 app must first be updated to v8 with flux_deploy_app. With confirm=true this signs and pays the update (usually free); without it, returns the plan.
 
 _changes apps or spends FLUX_
 

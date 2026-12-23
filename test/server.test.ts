@@ -36,6 +36,11 @@ for (const hosted of [false, true]) {
       'cloud tools are on by default',
     );
     for (const tool of tools) {
+      if (tool.name === 'flux_read_app_files') {
+        // It can save to the user's machine, except in hosted mode.
+        assert.equal(tool.annotations?.readOnlyHint, hosted, tool.name);
+        continue;
+      }
       const changes = SPENDING_OR_CHANGING.includes(tool.name);
       assert.equal(tool.annotations?.readOnlyHint, !changes, tool.name);
       if (changes) assert.equal(tool.annotations?.destructiveHint, true, tool.name);

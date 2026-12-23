@@ -4,9 +4,14 @@ import { currentSession, generateIdentity } from '@runonflux/flux-apps-sdk';
 import { loadConfig, ownerSigner, signersFromConfig } from '../src/config.js';
 
 test('one Flux ID key keeps one signer, so its FluxOS session is signed once', async () => {
-  const { wif } = generateIdentity();
-  assert.equal(ownerSigner(wif), ownerSigner(wif));
-  assert.equal(await currentSession(ownerSigner(wif)), await currentSession(ownerSigner(wif)));
+  const config = loadConfig({ FLUX_ID_PRIVATE_KEY: generateIdentity().wif });
+  assert.equal(ownerSigner(config), ownerSigner(config));
+  assert.equal(
+    await currentSession(ownerSigner(config)),
+    await currentSession(ownerSigner(config)),
+  );
+  // Held by the Config object, not by the key: nothing outlives a hosted call's own Config.
+  assert.notEqual(ownerSigner({ ...config }), ownerSigner(config));
 });
 
 test('the signers are the configured keys, and a missing key is named', () => {

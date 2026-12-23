@@ -295,6 +295,22 @@ test('premium ports are flux-spec pricing tiers', async () => {
   assert.deepEqual([80, 8080, 6667, 31000].map(isPortEnterprise), [true, true, true, false]);
 });
 
+test('a spec asking for more ports than can be picked is refused instead of searched forever', () => {
+  const ports = Array.from({ length: 9001 }, () => ({ containerPort: 80 }));
+  assert.throws(
+    () =>
+      buildSpecification(
+        {
+          name: 'many',
+          owner: 'x',
+          components: [{ image: 'nginx:1', cpu: 1, ram: 1000, hdd: 1, ports }],
+        },
+        { chain: MAINNET, height: 2900000 },
+      ),
+    /9001 ports/,
+  );
+});
+
 test('the band public ports are picked from holds no port flux-spec-policy bills extra', async () => {
   const { isPortEnterprise } = await import('../src/spec.js');
   const premium = [];

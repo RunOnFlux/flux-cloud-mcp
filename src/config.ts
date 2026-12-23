@@ -114,14 +114,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
-const owners = new Map<string, OwnerSigner>();
+const owners = new WeakMap<Config, OwnerSigner>();
 
-/** The signer for a Flux ID key, one per key, so its FluxOS session is reused. */
-export function ownerSigner(wif: string): OwnerSigner {
-  const held = owners.get(wif);
+/**
+ * The signer for a configuration's Flux ID key, one per Config object, so its
+ * FluxOS session is reused. Held weakly: in hosted mode each call's keys live
+ * in a Config of its own, and the signer goes with it when the call ends.
+ */
+export function ownerSigner(config: Config): OwnerSigner {
+  const held = owners.get(config);
   if (held) return held;
-  const signer = ownerSignerFromWif(wif);
-  owners.set(wif, signer);
+  if (!config.ownerWif) throw new Error('FLUX_ID_PRIVATE_KEY is not configured.');
+  const signer = ownerSignerFromWif(config.ownerWif);
+  owners.set(config, signer);
   return signer;
 }
 
@@ -138,7 +143,7 @@ export function signersFromConfig(config: Config): Signers {
     );
   }
   return {
-    owner: ownerSigner(config.ownerWif),
+    owner: ownerSigner(config),
     payer: paymentSignerFromWif(config.payerWif, config.chain),
   };
 }
