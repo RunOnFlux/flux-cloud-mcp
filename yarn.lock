@@ -203,10 +203,22 @@
     "@eslint/core" "^1.2.1"
     levn "^0.4.1"
 
-"@hono/node-server@2.1.6", "@hono/node-server@^1.19.9 || ^2.0.5":
+"@hono/node-server@^1.19.9 || ^2.0.5":
   version "2.1.6"
   resolved "https://registry.yarnpkg.com/@hono/node-server/-/node-server-2.1.6.tgz#2d24447fbe3ac835ec2bf2fe1828a21f294799e4"
   integrity sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==
+
+"@hpke/common@^1.10.0":
+  version "1.13.0"
+  resolved "https://registry.yarnpkg.com/@hpke/common/-/common-1.13.0.tgz#1dd7b376d987751e339b08217aa44843d1cd3ba4"
+  integrity sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA==
+
+"@hpke/core@~1.9.0":
+  version "1.9.0"
+  resolved "https://registry.yarnpkg.com/@hpke/core/-/core-1.9.0.tgz#4eced0597787f51fdb53ad515c3d47a3abc9fe3a"
+  integrity sha512-pFxWl1nNJeQCSUFs7+GAblHvXBCjn9EPN65vdKlYQil2aURaRxfGMO6vBKGqm1YHTKwiAxJQNEI70PbSowMP9Q==
+  dependencies:
+    "@hpke/common" "^1.10.0"
 
 "@humanfs/core@^0.19.2":
   version "0.19.2"
@@ -274,6 +286,83 @@
     raw-body "^3.0.0"
     zod "^3.25 || ^4.0"
     zod-to-json-schema "^3.25.1"
+
+"@noble/ciphers@^2.2.0":
+  version "2.4.0"
+  resolved "https://registry.yarnpkg.com/@noble/ciphers/-/ciphers-2.4.0.tgz#04cf9e0f1cd3d521e8e5ca92dc0c02238180f676"
+  integrity sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==
+
+"@noble/curves@^2.2.0":
+  version "2.4.0"
+  resolved "https://registry.yarnpkg.com/@noble/curves/-/curves-2.4.0.tgz#367c869bfd790c3a2248152562f255b5f8898b74"
+  integrity sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==
+  dependencies:
+    "@noble/hashes" "2.4.0"
+
+"@noble/hashes@2.4.0", "@noble/hashes@^2.2.0":
+  version "2.4.0"
+  resolved "https://registry.yarnpkg.com/@noble/hashes/-/hashes-2.4.0.tgz#e6a3e98edbed3c8659b28bb8f9b18ca02ec8ea4b"
+  integrity sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==
+
+"@noble/secp256k1@^3.1.0":
+  version "3.2.0"
+  resolved "https://registry.yarnpkg.com/@noble/secp256k1/-/secp256k1-3.2.0.tgz#66d1f7857a223ef1416f4de988278a39aa57e816"
+  integrity sha512-Z3ZAWOTxJ0EuTuZTi7Y69iK7GgrLHh8sgm45lVDhg/b3Nk1TpAiKhick2KkZisHuupeepSkyIydN/J459SdX1w==
+
+"@runonflux/flux-apps-sdk@0.6.0":
+  version "0.6.0"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-apps-sdk/-/flux-apps-sdk-0.6.0.tgz#26e6d4d0d2e4c3bd4a048c6a7add80003356290b"
+  integrity sha512-Gq7BlHWxrzVMRnHeJaMXnNDm3ewRa6hYo38b2SrdFsyB69+ox1CYyqm1B2GlfB0AjlQrAlFIDvE5OW/YXCcl0g==
+  dependencies:
+    "@runonflux/flux-spec" "^3.0.0"
+    "@runonflux/flux-spec-backend" "^3.0.0"
+    "@runonflux/flux-spec-crypto" "^3.0.0"
+    "@runonflux/flux-spec-policy" "^3.0.0"
+    "@runonflux/utxo-lib" "1.0.5"
+
+"@runonflux/flux-region-map@^1.3.0":
+  version "1.3.1"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-region-map/-/flux-region-map-1.3.1.tgz#5cff659b36f0a7c3bf1120a7f51f1e1b4f6dbcdc"
+  integrity sha512-vPQDYKj9u03bXOjt+JzxdRjRlldJzX1zLZaIihW2wy8WfHgnHZQ3kboogqsEt3eQn0PKc1mJnTSIDo594y8eFw==
+
+"@runonflux/flux-spec-backend@3.0.1", "@runonflux/flux-spec-backend@^3.0.0":
+  version "3.0.1"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec-backend/-/flux-spec-backend-3.0.1.tgz#0609c19f302635765fdb5f4c1a8f3225d61ba41c"
+  integrity sha512-qtLBVUlu1EpzdVbygr1ifDGP7UHDTdKv6nOLG+1qDZ8ebQS2U7qB2yPAJn7bLGvKC1U3JtVJabHOzi/qGyj0Yg==
+  dependencies:
+    "@noble/hashes" "^2.2.0"
+    "@noble/secp256k1" "^3.1.0"
+    "@runonflux/flux-region-map" "^1.3.0"
+    "@runonflux/flux-spec" "^3.0.0"
+
+"@runonflux/flux-spec-crypto@3.0.0", "@runonflux/flux-spec-crypto@^3.0.0":
+  version "3.0.0"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec-crypto/-/flux-spec-crypto-3.0.0.tgz#042fcd38b8127c9102fa61a30a944a66f9a7ee48"
+  integrity sha512-M1SGa0AXiYmNi2+4kJ3sDwxbmMDNlP6OvjheLq30qgmNhff0YUkG3TxBKtfTX4FUcQNwYUDpW32tCCgCnmoZ7w==
+  dependencies:
+    "@hpke/core" "~1.9.0"
+    "@noble/ciphers" "^2.2.0"
+    "@noble/curves" "^2.2.0"
+    "@noble/hashes" "^2.2.0"
+    "@runonflux/flux-spec" "^3.0.0"
+
+"@runonflux/flux-spec-policy@3.0.0", "@runonflux/flux-spec-policy@^3.0.0":
+  version "3.0.0"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec-policy/-/flux-spec-policy-3.0.0.tgz#af91a2079f3ea5dae3b76d15fd9b66f50fa79c38"
+  integrity sha512-8MbbT/tppNx4ND5XFZ/5WiCeDOS0rEDCdt/M6jSJ/C6WbrtrmFiMF6GAkvzMR405WQSeN1yzm20be4jIo3Ioqg==
+  dependencies:
+    "@runonflux/flux-spec" "^3.0.0"
+    ajv "^8.18.0"
+
+"@runonflux/flux-spec@3.0.2", "@runonflux/flux-spec@^3.0.0":
+  version "3.0.2"
+  resolved "https://registry.yarnpkg.com/@runonflux/flux-spec/-/flux-spec-3.0.2.tgz#a09d8d3646ec9390932b17687cf8d4eec199a5f0"
+  integrity sha512-aowlIYyICTe879tqfwa785SyZ9Lmfg0y45yYylCpthQ8KJ5rODfHvxsbqXy8g5pjauRlBj3v00DkFKwOoI38RA==
+  dependencies:
+    "@noble/curves" "^2.2.0"
+    "@noble/hashes" "^2.2.0"
+    ajv "^8.18.0"
+    ajv-formats "^3.0.1"
 
 "@runonflux/utxo-lib@1.0.5":
   version "1.0.5"
@@ -454,7 +543,7 @@ ajv@^6.14.0:
     json-schema-traverse "^0.4.1"
     uri-js "^4.2.2"
 
-ajv@^8.0.0, ajv@^8.17.1:
+ajv@^8.0.0, ajv@^8.17.1, ajv@^8.18.0:
   version "8.20.0"
   resolved "https://registry.yarnpkg.com/ajv/-/ajv-8.20.0.tgz#304b3636add88ba7d936760dd50ece006dea95f9"
   integrity sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==
@@ -493,11 +582,6 @@ bech32@0.0.3:
   resolved "https://registry.yarnpkg.com/bech32/-/bech32-0.0.3.tgz#736747c4a6531c5d8937d0400498de30e93b2f9c"
   integrity sha512-O+K1w8P/aAOLcYwwQ4sbiPYZ51ZIW95lnS4/6nE8Aib/z+OOddQIIPdu2qi94qGDp4HhYy/wJotttXKkak1lXg==
 
-bech32@^1.1.3:
-  version "1.1.4"
-  resolved "https://registry.yarnpkg.com/bech32/-/bech32-1.1.4.tgz#e38c9f37bf179b8eb16ae3a772b40c356d4832e9"
-  integrity sha512-s0IrSOzLlbvX7yp4WBfPITzpAU8sqQcpsmwXDiKwrG4r491vwCO/XpejasRNl0piBMe/DvP4Tz0mIS/X1DPJBQ==
-
 bigi@^1.1.0, bigi@^1.4.0:
   version "1.4.2"
   resolved "https://registry.yarnpkg.com/bigi/-/bigi-1.4.2.tgz#9c665a95f88b8b08fc05cfd731f561859d725825"
@@ -521,18 +605,6 @@ bitcoin-ops@^1.3.0:
   version "1.4.1"
   resolved "https://registry.yarnpkg.com/bitcoin-ops/-/bitcoin-ops-1.4.1.tgz#e45de620398e22fd4ca6023de43974ff42240278"
   integrity sha512-pef6gxZFztEhaE9RY9HmWVmiIHqCb2OyS4HPKkpc6CIiiOa3Qmuoylxc5P2EkU3w+5eTSifI9SEZC88idAIGow==
-
-bitcoinjs-message@2.2.0:
-  version "2.2.0"
-  resolved "https://registry.yarnpkg.com/bitcoinjs-message/-/bitcoinjs-message-2.2.0.tgz#8116ec7f447f9889e23030fc15c5286a6ae5503b"
-  integrity sha512-103Wy3xg8Y9o+pdhGP4M3/mtQQuUWs6sPuOp1mYphSUoSMHjHTlkj32K4zxU8qMH0Ckv23emfkGlFWtoWZ7YFA==
-  dependencies:
-    bech32 "^1.1.3"
-    bs58check "^2.1.2"
-    buffer-equals "^1.0.3"
-    create-hash "^1.1.2"
-    secp256k1 "^3.0.1"
-    varuint-bitcoin "^1.0.1"
 
 blake2b-wasm@^2.4.0:
   version "2.4.0"
@@ -570,7 +642,7 @@ body-parser@^2.2.1:
     raw-body "^3.0.2"
     type-is "^2.1.0"
 
-brace-expansion@5.0.12, brace-expansion@^5.0.8:
+brace-expansion@^5.0.8:
   version "5.0.12"
   resolved "https://registry.yarnpkg.com/brace-expansion/-/brace-expansion-5.0.12.tgz#995fbb4750a77c4d16a7dc942ff2ca6ef8e675ec"
   integrity sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ==
@@ -601,7 +673,7 @@ bs58@^4.0.0:
   dependencies:
     base-x "^3.0.2"
 
-bs58check@<3.0.0, bs58check@^2.0.0, bs58check@^2.1.2:
+bs58check@<3.0.0, bs58check@^2.0.0:
   version "2.1.2"
   resolved "https://registry.yarnpkg.com/bs58check/-/bs58check-2.1.2.tgz#53b018291228d82a5aa08e7d796fdafda54aebfc"
   integrity sha512-0TS1jicxdU09dwJMNZtVAfzPi6Q6QeN0pM1Fkzrjn+XYHvzMKPU3pHVpva+769iNVSfIYWf7LJ6WR+BuuMf8cA==
@@ -609,11 +681,6 @@ bs58check@<3.0.0, bs58check@^2.0.0, bs58check@^2.1.2:
     bs58 "^4.0.0"
     create-hash "^1.1.0"
     safe-buffer "^5.1.2"
-
-buffer-equals@^1.0.3:
-  version "1.0.4"
-  resolved "https://registry.yarnpkg.com/buffer-equals/-/buffer-equals-1.0.4.tgz#0353b54fd07fd9564170671ae6f66b9cf10d27f5"
-  integrity sha512-99MsCq0j5+RhubVEtKQgKaD6EM+UP3xJgIvQqwJ3SOLDUekzxMX1ylXBng+Wa2sh7mGT0W6RUly8ojjr1Tt6nA==
 
 buffer-xor@^1.0.3:
   version "1.0.3"
@@ -1242,7 +1309,7 @@ hmac-drbg@^1.0.1:
     minimalistic-assert "^1.0.0"
     minimalistic-crypto-utils "^1.0.1"
 
-hono@4.13.18, hono@^4.11.4:
+hono@^4.11.4:
   version "4.13.18"
   resolved "https://registry.yarnpkg.com/hono/-/hono-4.13.18.tgz#c461afed809cf810215b8ec08117ab3e62437fb1"
   integrity sha512-H9q/E1XizaWstJxUW881dmLxEj+t/TrGGnyxINkm4+sK0qUwsMtFdo2BWI9Vs3cIS19MU6b6iCijoUoEf4f3DA==
@@ -1295,7 +1362,7 @@ inherits@^2.0.1, inherits@^2.0.3, inherits@^2.0.4, inherits@~2.0.3, inherits@~2.
   resolved "https://registry.yarnpkg.com/inherits/-/inherits-2.0.4.tgz#0fa2c64f932917c3433a0ded55363aae37416b7c"
   integrity sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==
 
-ip-address@10.7.5, ip-address@^10.2.0:
+ip-address@^10.2.0:
   version "10.7.5"
   resolved "https://registry.yarnpkg.com/ip-address/-/ip-address-10.7.5.tgz#4c4c423f6477d0b0b5c2ea59ac77e93eff49003e"
   integrity sha512-t2v0rkILYv9WXmSL7TpAaU3HXgaFYOPUcH3QHgwQ++gpJuH3bqyMy4Fvt/DJCTKwzH3Cf+bAp5W/mFL39KPLzA==
@@ -1703,7 +1770,7 @@ safe-buffer@~5.1.0, safe-buffer@~5.1.1:
   resolved "https://registry.yarnpkg.com/safer-buffer/-/safer-buffer-2.1.2.tgz#44fa161b0187b9549dd84bb91802f9bd8385cd6a"
   integrity sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==
 
-secp256k1@^3.0.1, secp256k1@^3.5.2:
+secp256k1@^3.5.2:
   version "3.8.1"
   resolved "https://registry.yarnpkg.com/secp256k1/-/secp256k1-3.8.1.tgz#b62a62a882d6b16f9b51fe599c6b3a861e36c59f"
   integrity sha512-tArjQw2P0RTdY7QmkNehgp6TVvQXq6ulIhxv8gaH6YubKG/wxxAoNKcbuXjDhybbc+b2Ihc7e0xxiGN744UIiQ==
@@ -1942,7 +2009,7 @@ util-deprecate@~1.0.1:
   resolved "https://registry.yarnpkg.com/util-deprecate/-/util-deprecate-1.0.2.tgz#450d4dc9fa70de732762fbd2d4a28981419a0ccf"
   integrity sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==
 
-varuint-bitcoin@^1.0.1, varuint-bitcoin@^1.0.4:
+varuint-bitcoin@^1.0.4:
   version "1.1.2"
   resolved "https://registry.yarnpkg.com/varuint-bitcoin/-/varuint-bitcoin-1.1.2.tgz#e76c138249d06138b480d4c5b40ef53693e24e92"
   integrity sha512-4EVb+w4rx+YfVM32HQX42AbbT7/1f5zwAYhIujKXKk8NQK+JfRVl3pqT3hjNn/L+RstigmGGKVwHA/P0wgITZw==
