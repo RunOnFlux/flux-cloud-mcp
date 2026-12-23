@@ -1,6 +1,6 @@
 {
   "name": "@runonflux/flux-cloud-mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "MCP server for Flux Cloud. Lets any AI agent quote, deploy, pay for, inspect and manage apps, GPU rentals and serverless endpoints on the Flux decentralized cloud, with a Flux Cloud API key or your own Flux ID, priced in USD.",
   "license": "MIT",
   "type": "module",

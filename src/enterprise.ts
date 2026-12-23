@@ -136,19 +136,55 @@ export interface PrivateSpecContent {
 }
 
 /**
+ * The owners whose key may open an app, in the order to try them: the one that
+ * registered it, whose key nodes keep decrypting with after the app changes
+ * hands, then the current one.
+ */
+async function keyOwners(
+  node: Pick<FluxClient, 'get'>,
+  owner: string,
+  name: string,
+): Promise<string[]> {
+  try {
+    const original = await node.get<string>(`/apps/apporiginalowner/${encodeURIComponent(name)}`);
+    if (typeof original === 'string' && original) return [...new Set([original, owner])];
+  } catch {
+    // Unknown there: the current owner is the one registered, for most apps.
+  }
+  return [owner];
+}
+
+/**
  * Fetch the decrypted components of a private app as its owner. The node
  * checks the session is the app owner, decrypts the spec and re-encrypts it
  * for a one-off AES key of ours. Only ArcaneOS nodes can do this.
  */
 export async function fetchPrivateSpec(
-  node: FluxClient,
+  node: Pick<FluxClient, 'get' | 'post'>,
   session: Session,
   owner: string,
   name: string,
 ): Promise<PrivateSpecContent> {
+  let failure: unknown;
+  for (const keyOwner of await keyOwners(node, owner, name)) {
+    try {
+      return await readWithKeyOf(node, session, keyOwner, name);
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  throw failure;
+}
+
+async function readWithKeyOf(
+  node: Pick<FluxClient, 'get' | 'post'>,
+  session: Session,
+  keyOwner: string,
+  name: string,
+): Promise<PrivateSpecContent> {
   const raw = await node.post<string>(
     '/apps/getpublickey',
-    { owner, name },
+    { owner: keyOwner, name },
     { session, timeoutMs: 60000 },
   );
   const publicKey = toPublicKey(raw);

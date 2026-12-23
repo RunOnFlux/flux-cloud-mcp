@@ -1,6 +1,6 @@
 # Tool reference
 
-Generated from the tool definitions of flux-cloud-mcp 0.3.0 by `yarn docs:tools`. Do not edit by hand.
+Generated from the tool definitions of flux-cloud-mcp 0.3.1 by `yarn docs:tools`. Do not edit by hand.
 
 Two groups of tools:
 

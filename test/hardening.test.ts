@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { generateKeyPairSync } from 'node:crypto';
+import {
+  constants,
+  createCipheriv,
+  generateKeyPairSync,
+  privateDecrypt,
+  randomBytes,
+} from 'node:crypto';
 import {
   DEPLOYMENT_ADDRESSES,
   checkDeploymentAddress,
@@ -9,8 +15,9 @@ import {
   pickInstance,
   specDifferences,
 } from '../src/deploy.js';
-import { agreedAppPublicKey } from '../src/enterprise.js';
+import { agreedAppPublicKey, fetchPrivateSpec } from '../src/enterprise.js';
 import { instanceEndpoint } from '../src/fluxapi.js';
+import { createSession, generateIdentity } from '../src/keys.js';
 import { formatSpecification, type AppSpec } from '../src/spec.js';
 
 /** cloudmcp's own update at height 3096903, as stored by the network. */
@@ -145,4 +152,66 @@ test('the enterprise key is taken only when ArcaneOS nodes agree on it', async (
   );
   const pinned = await agreedAppPublicKey([fakeNode(key)], owner, 'web', { minimum: 1 });
   assert.equal(pinned.export({ type: 'spki', format: 'pem' }), key);
+});
+
+test('a private app that changed owner is read with the key of the owner that registered it', async () => {
+  const registered = '1DT8registered';
+  const current = '196GJWcurrent';
+  const pairs = new Map(
+    [registered, current].map((o) => [o, generateKeyPairSync('rsa', { modulusLength: 2048 })]),
+  );
+  const asked: string[] = [];
+  const node = (knowsOriginal: boolean, opensWith: string) => ({
+    async post<T>(_path: string, body: unknown): Promise<T> {
+      const { owner } = body as { owner: string };
+      asked.push(owner);
+      return pairs.get(owner)!.publicKey.export({ type: 'spki', format: 'pem' }) as T;
+    },
+    async get<T>(path: string, options?: { headers?: Record<string, string> }): Promise<T> {
+      if (path.startsWith('/apps/apporiginalowner/')) {
+        if (!knowsOriginal) throw new Error('not found');
+        return registered as T;
+      }
+      let aes: Buffer;
+      try {
+        aes = Buffer.from(
+          privateDecrypt(
+            {
+              key: pairs.get(opensWith)!.privateKey,
+              padding: constants.RSA_PKCS1_OAEP_PADDING,
+              oaepHash: 'sha256',
+            },
+            Buffer.from(options!.headers!['enterprise-key']!, 'base64'),
+          ).toString(),
+          'base64',
+        );
+      } catch {
+        throw new Error('Error decrypting AES key.');
+      }
+      const nonce = randomBytes(12);
+      const cipher = createCipheriv('aes-256-gcm', aes, nonce);
+      const body = Buffer.concat([
+        cipher.update(JSON.stringify({ compose: [{ name: 'web' }], contacts: [] })),
+        cipher.final(),
+      ]);
+      const enterprise = Buffer.concat([nonce, body, cipher.getAuthTag()]).toString('base64');
+      return { enterprise } as T;
+    },
+  });
+  const session = createSession(generateIdentity().wif);
+
+  const moved = await fetchPrivateSpec(node(true, registered), session, current, 'web');
+  assert.equal(moved.compose[0]?.name, 'web');
+  assert.deepEqual(asked.splice(0), [registered]);
+
+  // A node that cannot say who registered it is asked with the current owner.
+  await fetchPrivateSpec(node(false, current), session, current, 'web');
+  assert.deepEqual(asked.splice(0), [current]);
+
+  // Neither key opens it: both were tried and the node's own error is kept.
+  await assert.rejects(
+    fetchPrivateSpec(node(true, 'nobody'), session, current, 'web'),
+    /Error decrypting AES key/,
+  );
+  assert.deepEqual(asked, [registered, current]);
 });

@@ -52,7 +52,7 @@ import {
 } from './spec.js';
 
 export const SERVER_NAME = 'flux-cloud';
-export const SERVER_VERSION = '0.3.0';
+export const SERVER_VERSION = '0.3.1';
 
 // ---------------------------------------------------------------------------
 // Schemas shared by several tools
