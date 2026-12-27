@@ -2,8 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PublishedSpec } from '@runonflux/flux-apps-sdk';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_LIFETIME_SECONDS } from '@runonflux/flux-spec';
-import { V9_ACTIVATION } from '@runonflux/flux-spec';
+import { Chain, DEFAULT_LIFETIME_SECONDS, V9_ACTIVATION } from '@runonflux/flux-spec';
 import {
   MAINNET,
   PICKED_PORTS,
@@ -246,11 +245,13 @@ test('completeV8 fills a missing component name and description', () => {
   assert.equal(spec.compose[0]!.description, 'bare component of bare');
 });
 
-test('v9 is active from the height flux-spec names for the chain, and not before', () => {
-  const from = V9_ACTIVATION.heightOn(MAINNET);
-  assert.equal(from, 3223500);
-  assert.equal(v9Active({ chain: MAINNET, height: from - 1 }), false);
-  assert.equal(v9Active({ chain: MAINNET, height: from }), true);
+test('v9 is active from the height the chain schedules it at, and never on mainnet while it has none', () => {
+  const from = 3000000;
+  const chain = Chain.HARNESS.withActivations([[V9_ACTIVATION, from]]);
+  assert.equal(v9Active({ chain, height: from - 1 }), false);
+  assert.equal(v9Active({ chain, height: from }), true);
+  assert.equal(V9_ACTIVATION.heightOn(MAINNET), null);
+  assert.equal(v9Active({ chain: MAINNET, height: Number.MAX_SAFE_INTEGER }), false);
 });
 
 test('a v9 document is judged as it is: defaults filled, and imageAuth only private', () => {

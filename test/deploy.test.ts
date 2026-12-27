@@ -12,7 +12,13 @@ import {
   randomBytes,
 } from 'node:crypto';
 import utxolib from '@runonflux/utxo-lib';
-import { TransportEnvelope, appPaymentAddress, buildTransportAad } from '@runonflux/flux-spec';
+import {
+  Chain,
+  TransportEnvelope,
+  V9_ACTIVATION,
+  appPaymentAddress,
+  buildTransportAad,
+} from '@runonflux/flux-spec';
 import { TestTransportNode } from '@runonflux/flux-spec-crypto/testing';
 import { computeMessageHash, computeMessageHashV2 } from '@runonflux/flux-spec-backend';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -28,6 +34,8 @@ type AppSpec = Record<string, any>;
 const HEIGHT = 2900000;
 /** A height the network accepts v9 specs at. */
 const V9_HEIGHT = 3300000;
+/** Mainnet's rules, with v9 scheduled below V9_HEIGHT. */
+const V9_CHAIN = Chain.HARNESS.withActivations([[V9_ACTIVATION, 3000000]]);
 
 /** What the fake node serves at GET /v2/apps/prices: launch prices, $0.0653 FLUX and launch modifiers. */
 const IN_FORCE = {
@@ -301,6 +309,9 @@ function configFor(base: string): Config {
     FLUX_PAYMENT_PRIVATE_KEY: generateIdentity().wif,
   });
 }
+
+/** `configFor`, on a chain that schedules v9. */
+const v9ConfigFor = (base: string): Config => ({ ...configFor(base), chain: V9_CHAIN });
 
 const OWNER = generateIdentity();
 
@@ -673,7 +684,7 @@ const v9App = (component: Record<string, unknown> = {}) => ({
 test('once the network accepts v9, build_spec refuses and points to the v9 guide', async () => {
   const node = await fakeNode(null, undefined, [], undefined, undefined, { height: V9_HEIGHT });
   try {
-    const { isError, body } = await callTool(configFor(node.base), 'flux_build_spec', {
+    const { isError, body } = await callTool(v9ConfigFor(node.base), 'flux_build_spec', {
       name: 'shop',
       components: [{ image: 'nginx:1.27', cpu: 0.5, ram: 500, hdd: 5 }],
     });
@@ -786,7 +797,7 @@ test('the network info names the spec version the network takes', async () => {
   ] as const) {
     const node = await fakeNode(null, undefined, [], undefined, undefined, { height });
     try {
-      const { body } = await callTool(configFor(node.base), 'flux_get_network_info', {});
+      const { body } = await callTool(v9ConfigFor(node.base), 'flux_get_network_info', {});
       assert.equal(body.specVersion, version, String(height));
     } finally {
       await node.close();
@@ -797,7 +808,7 @@ test('the network info names the spec version the network takes', async () => {
 test('under v9 the rate card and reference prices come from the prices in force', async () => {
   const node = await v9Node();
   try {
-    const config = { ...configFor(node.base), statsUrl: node.base, ratesUrl: node.base };
+    const config = { ...v9ConfigFor(node.base), statsUrl: node.base, ratesUrl: node.base };
     const { isError, body } = await callTool(config, 'flux_get_pricing', {});
     assert.equal(isError, false, JSON.stringify(body));
     assert.equal(body.specVersion, 9);
