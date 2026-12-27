@@ -1,0 +1,29 @@
+{
+  "version": 9,
+  "name": "minimal-app",
+  "description": "Bare minimum v9 spec",
+  "owner": "1EHNa6Q4Jz2uvNExL497mE43ikXhwF6kZm",
+  "instances": 3,
+  "ttl": 2592000,
+  "encrypted": {
+    "algorithm": "AES-256-GCM",
+    "ciphertext": "/o079F2huzVC2dI1PYtXv5l4NKqUpmbXQpjeCqAehh7I699WjKYgJjZl4DufS/exlzSEBxASgA9fl/AeRIKlYx2dw0mn30OY+SzNM8a4uy19oeIrEOhhaWx1tjAUEchtMpgfugVK1IWX9JbDjzwo2vAweREBbk4DdmqvtunUFqOrnKU+EI7yVAK8j4rd2RWgjdbRj55RMKJuQUuoNJjWYgU2ZbiDGYnZ2ikJ956NiqlLDP1OIWQLhKzMJZVIjl5RTJZeRDAWY+T7lN60YE64nnE/Mu8tTMhB4CsjBikH04dVUaqo8jbx1/MiaNeLbWnHNkssLh6ELDLp20Tk26aj1Aoh93OdegBQQeRAjv0h3l+QIumjaO4c2MgXiihf8/HcZ6vlmVX3vTlPDlBk4rz8K47ppYyVhICHsgYBW7EUF/eCgmMyVktSHdRohpHNav2M3TuGIm2my2kuEqKDWzsBxq8yOY1TBBO64hZK710ykQ3huyOjVJSbMwSKMwBBmtUFrjDVwRLg1Hvpo13/u0hBEXHAUAriz76WB3s4lhnW0QIjVIApnfmT",
+    "nonce": "Zmx1eC1zcGVjLXY5",
+    "tag": "Tts+iDVaF34XOAiDs3nNOw=="
+  },
+  "resources": {
+    "cpu": 0.5,
+    "memoryMb": 300,
+    "storageGb": 5,
+    "rootFsGb": 2,
+    "swapGb": 0,
+    "componentCount": 1
+  },
+  "features": {
+    "stdPortCount": 3,
+    "premPortCount": 0,
+    "customDomainCount": 0,
+    "managedCertCount": 0,
+    "flags": []
+  }
+}

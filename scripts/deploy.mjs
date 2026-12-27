@@ -4,10 +4,11 @@
  * server itself, from the command line.
  *
  *   FLUX_ID_PRIVATE_KEY=<wif> FLUX_PAYMENT_PRIVATE_KEY=<wif> \
- *     node scripts/deploy.mjs deploy/cloudmcp.json [--confirm] [--wait]
+ *     node scripts/deploy.mjs deploy/cloudmcp.json [--renew] [--confirm] [--wait]
  *
  * Without --confirm it prints the plan (price, balance, warnings) and spends
- * nothing. With --wait it polls until the app is accepted and running.
+ * nothing. An update keeps the app's current end date; --renew buys the spec's
+ * term from now instead. With --wait it polls until the app is accepted and running.
  * Keys are read from the environment only and are never printed.
  */
 import fs from 'node:fs';
@@ -19,9 +20,10 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const args = process.argv.slice(2);
 const specPath = args.find((a) => !a.startsWith('--'));
 const confirm = args.includes('--confirm');
+const renew = args.includes('--renew');
 const wait = args.includes('--wait');
 if (!specPath) {
-  console.error('usage: node scripts/deploy.mjs <spec.json> [--confirm] [--wait]');
+  console.error('usage: node scripts/deploy.mjs <spec.json> [--renew] [--confirm] [--wait]');
   process.exit(1);
 }
 for (const name of ['FLUX_ID_PRIVATE_KEY', 'FLUX_PAYMENT_PRIVATE_KEY']) {
@@ -65,7 +67,7 @@ if (spec.owner && spec.owner !== identity.fluxId) {
   );
 }
 
-const result = await call('flux_deploy_app', { spec, confirm });
+const result = await call('flux_deploy_app', { spec, renew, confirm });
 const { log, ...summary } = result;
 console.log(JSON.stringify(summary, null, 2));
 if (log?.length) console.log(`log: ${log.join(' | ')}`);
@@ -76,7 +78,8 @@ if (confirm && wait && result.executed) {
   for (;;) {
     const status = await call('flux_wait_for_app', {
       name: result.result.name,
-      txid: result.result.txid,
+      // A free update has no payment to follow.
+      txid: result.result.txid ?? undefined,
       previousHash,
       timeoutSeconds: 300,
     });
