@@ -239,10 +239,14 @@ export function signedForm(
  */
 export function durabilityWarnings(spec: DomainSpec): string[] {
   const warnings: string[] = [];
+  const replicate =
+    spec.version >= 9
+      ? 'Give it the syncFirst mode to replicate it across instances, or activeStandby for primary/standby.'
+      : 'Prefix its containerData with r: to replicate it across instances, or g: for primary/standby.';
   for (const component of componentList(spec)) {
     if (component.persistentStorage.sync === null) {
       warnings.push(
-        `${component.name}: its data has no sync mode, so it stays on one node and is lost when the instance moves. Give it the syncFirst mode to replicate it across instances, or activeStandby for primary/standby.`,
+        `${component.name}: its data has no sync mode, so it stays on one node and is lost when the instance moves. ${replicate}`,
       );
     }
     for (const port of component.hostPorts()) {

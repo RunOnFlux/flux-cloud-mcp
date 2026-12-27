@@ -168,13 +168,30 @@ test('durabilityWarnings flags data with no sync mode and enterprise ports', () 
     START,
   );
   const warnings = durabilityWarnings(submittedSpec(spec, START)).join('\n');
-  assert.match(warnings, /no sync mode/);
+  assert.match(warnings, /no sync mode.*containerData with r: .*or g: /);
+  assert.doesNotMatch(warnings, /syncFirst|activeStandby/);
   assert.match(warnings, /enterprise port/);
   const doc = spec as Doc;
   for (const containerData of ['r:/data', 'g:/data', 's:/data']) {
     const synced = { ...doc, compose: [{ ...doc.compose[0]!, containerData, ports: [31080] }] };
     assert.deepEqual(durabilityWarnings(submittedSpec(synced as never, START)), [], containerData);
   }
+});
+
+test('durabilityWarnings names the v9 sync modes for a v9 spec', () => {
+  const document = {
+    version: 9,
+    name: 'shop',
+    description: 'A shop',
+    owner: OWNER,
+    instances: 3,
+    ttl: 2592000,
+    contacts: { email: ['ops@example.com'] },
+    components: { web: { name: 'web', image: 'nginx:1.27', cpu: 0.5, memory: 300 } },
+  };
+  const warnings = durabilityWarnings(submittedSpec(document as never, START)).join('\n');
+  assert.match(warnings, /no sync mode.*syncFirst.*activeStandby/);
+  assert.doesNotMatch(warnings, /containerData/);
 });
 
 test('a published legacy spec is read through its registration: one component, the default term', () => {
